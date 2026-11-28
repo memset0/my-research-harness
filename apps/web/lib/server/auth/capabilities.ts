@@ -8,6 +8,8 @@ export type Capability =
   | 'configure_instance'
   | 'access_clusters'
   | 'manage_project_grants'
+  /** Every signed-in account keeps its own UI preferences and opens Settings. */
+  | 'edit_own_preferences'
 
 export const CAPABILITIES_BY_LEVEL: Readonly<Record<AccountLevel, readonly Capability[]>> = {
   super_admin: [
@@ -15,11 +17,12 @@ export const CAPABILITIES_BY_LEVEL: Readonly<Record<AccountLevel, readonly Capab
     'configure_instance',
     'access_clusters',
     'manage_project_grants',
+    'edit_own_preferences',
   ],
   // Owner reach on every Project (GPU nodes give no isolation between Projects).
-  admin: ['access_clusters', 'manage_project_grants'],
-  user: [],
-  guest: [],
+  admin: ['access_clusters', 'manage_project_grants', 'edit_own_preferences'],
+  user: ['edit_own_preferences'],
+  guest: ['edit_own_preferences'],
 }
 
 /** Only the super admin keeps today's unscoped owner reach over every Project. */
@@ -58,9 +61,11 @@ const PATH_RULES: ReadonlyArray<{
   { match: under('/api/clusters'), any: ['access_clusters'] },
   { match: under('/manage/gpu-pool'), any: ['access_clusters'] },
   { match: under('/api/gpu-pool'), any: ['access_clusters'] },
+  { match: under('/manage/preferences'), any: ['edit_own_preferences'] },
+  { match: under('/api/ui-preferences'), any: ['edit_own_preferences'] },
   {
     match: under('/manage'),
-    any: ['access_clusters', 'configure_instance', 'manage_project_grants'],
+    any: ['access_clusters', 'configure_instance', 'manage_project_grants', 'edit_own_preferences'],
   },
 ]
 
@@ -100,6 +105,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     label: 'Traffic control',
     href: '/manage/traffic',
     any: ['configure_instance'],
+  },
+  {
+    key: 'preferences',
+    label: 'Preferences',
+    href: '/manage/preferences',
+    any: ['edit_own_preferences'],
   },
 ]
 

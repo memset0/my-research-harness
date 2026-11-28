@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server'
+import { SUPER_ADMIN_ID } from '@/lib/server/account-store'
 import { readIdentityFromRequest } from '@/lib/server/auth/request-context'
 import { getRuntime } from '@/lib/server/runtime'
 import { getUiPreferencesStore } from '@/lib/server/ui-preferences-store'
@@ -11,9 +12,21 @@ const RESPONSE_HEADERS = { 'Cache-Control': 'no-store' }
 
 function forbidden(): NextResponse {
   return NextResponse.json(
-    { error: 'server preference storage is available only to the logged-in owner' },
+    { error: 'server preference storage is available only to signed-in accounts' },
     { status: 403, headers: RESPONSE_HEADERS },
   )
+}
+
+/**
+ * The row owner of this request: the super admin keeps the rows keyed by the
+ * configured owner username; any other account is keyed by its id, which a
+ * rename never changes and which `:` keeps apart from every username.
+ */
+function preferenceOwner(req: NextRequest, ownerUsername: string): string | null {
+  const identity = readIdentityFromRequest(req)
+  const account = identity.account
+  if (account) return account.id === SUPER_ADMIN_ID ? ownerUsername : `account:${account.id}`
+  return identity.role === 'owner' ? ownerUsername : null
 }
 
 function validKey(value: unknown): value is string {
@@ -28,7 +41,9 @@ function validKey(value: unknown): value is string {
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  if (readIdentityFromRequest(req).role !== 'owner') return forbidden()
+  const runtime = await getRuntime()
+  const owner = preferenceOwner(req, runtime.auth.username)
+  if (owner === null) return forbidden()
 
   const key = req.nextUrl.searchParams.get('key')
   if (!validKey(key)) {
@@ -38,13 +53,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     )
   }
 
-  const runtime = await getRuntime()
-  const result = await getUiPreferencesStore(runtime.configPath).get(runtime.auth.username, key)
+  const result = await getUiPreferencesStore(runtime.configPath).get(owner, key)
   return NextResponse.json(result, { headers: RESPONSE_HEADERS })
 }
 
 export async function PUT(req: NextRequest): Promise<NextResponse> {
-  if (readIdentityFromRequest(req).role !== 'owner') return forbidden()
+  const runtime = await getRuntime()
+  const owner = preferenceOwner(req, runtime.auth.username)
+  if (owner === null) return forbidden()
 
   let body: unknown
   try {
@@ -84,9 +100,8 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     )
   }
 
-  const runtime = await getRuntime()
   const result = await getUiPreferencesStore(runtime.configPath).set(
-    runtime.auth.username,
+    owner,
     record.key,
     record.value,
   )

@@ -319,6 +319,28 @@ describe('AppSidebar', () => {
     })
   })
 
+  it('leaves hidden projects out, except the one the current page is in', async () => {
+    localStorage.setItem('memon:sidebar:hidden-projects', JSON.stringify([ID_B]))
+    const { container, unmount } = setup()
+    await waitFor(() => expect(projectOrder(container)).toEqual([ID_A]))
+    unmount()
+
+    currentPathname = '/host-a/project-b/wiki'
+    const second = setup()
+    await waitFor(() => expect(projectOrder(second.container)).toEqual([ID_A, ID_B]))
+  })
+
+  it('points to Preferences when every project is hidden', async () => {
+    currentPathname = '/manage/preferences'
+    localStorage.setItem('memon:sidebar:hidden-projects', JSON.stringify([ID_A, ID_B]))
+    setup()
+    expect(await screen.findByText(/All projects are hidden/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Preferences' })).toHaveAttribute(
+      'href',
+      '/manage/preferences',
+    )
+  })
+
   it('orders projects by the saved project-order preference', async () => {
     localStorage.setItem(ORDER_KEY, JSON.stringify([ID_B, ID_A]))
     const { container } = setup()

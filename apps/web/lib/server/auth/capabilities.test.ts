@@ -20,13 +20,14 @@ describe('capability matrix', () => {
       levelCan(level, 'configure_instance'),
       levelCan(level, 'access_clusters'),
       levelCan(level, 'manage_project_grants'),
+      levelCan(level, 'edit_own_preferences'),
       isOwnerLevel(level),
     ])
     expect(table).toEqual([
-      ['super_admin', true, true, true, true, true],
-      ['admin', false, false, true, true, false],
-      ['user', false, false, false, false, false],
-      ['guest', false, false, false, false, false],
+      ['super_admin', true, true, true, true, true, true],
+      ['admin', false, false, true, true, true, false],
+      ['user', false, false, false, false, true, false],
+      ['guest', false, false, false, false, true, false],
     ])
     expect(levelCan(null, 'access_clusters')).toBe(false)
   })
@@ -49,7 +50,12 @@ describe('path gating', () => {
     ['/api/project-access', ['manage_project_grants']],
     ['/api/shares/shr_abc', ['manage_project_grants']],
     ['/manage/shares', ['manage_project_grants']],
-    ['/manage', ['access_clusters', 'configure_instance', 'manage_project_grants']],
+    ['/manage/preferences', ['edit_own_preferences']],
+    ['/api/ui-preferences', ['edit_own_preferences']],
+    [
+      '/manage',
+      ['access_clusters', 'configure_instance', 'manage_project_grants', 'edit_own_preferences'],
+    ],
   ])('%s needs %j', (path, caps) => {
     expect(requiredCapabilities(path)).toEqual(caps)
   })
@@ -69,7 +75,11 @@ describe('path gating', () => {
     expect(levelMayReach('admin', '/manage/access')).toBe(true)
     expect(levelMayReach('user', '/manage/access')).toBe(false)
     expect(levelMayReach('user', '/api/clusters')).toBe(false)
-    expect(levelMayReach('guest', '/manage')).toBe(false)
+    expect(levelMayReach('guest', '/manage')).toBe(true)
+    expect(levelMayReach('guest', '/manage/preferences')).toBe(true)
+    expect(levelMayReach('user', '/api/ui-preferences')).toBe(true)
+    expect(levelMayReach(null, '/api/ui-preferences')).toBe(false)
+    expect(levelMayReach('user', '/manage/traffic')).toBe(false)
     expect(levelMayReach('super_admin', '/manage/users')).toBe(true)
   })
 
@@ -78,10 +88,16 @@ describe('path gating', () => {
       'Clusters',
       'Access control',
       'Traffic control',
+      'Preferences',
     ])
-    expect(adminSectionsFor('admin').map((s) => s.key)).toEqual(['clusters', 'access'])
-    expect(adminSectionsFor('user')).toEqual([])
+    expect(adminSectionsFor('admin').map((s) => s.key)).toEqual([
+      'clusters',
+      'access',
+      'preferences',
+    ])
+    expect(adminSectionsFor('user').map((s) => s.key)).toEqual(['preferences'])
     expect(hasAdminArea('admin')).toBe(true)
-    expect(hasAdminArea('user')).toBe(false)
+    expect(hasAdminArea('user')).toBe(true)
+    expect(hasAdminArea(null)).toBe(false)
   })
 })

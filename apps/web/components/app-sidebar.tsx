@@ -20,15 +20,19 @@ import {
   fetchExperimentDocs,
   fetchGitStatus,
   fetchHosts,
-  fetchProjects,
   fetchReports,
   fetchWiki,
-  type ProjectSummary,
   type ProjectTarget,
-  projectHost,
-  projectName,
   projectRouteTarget,
 } from '../lib/api'
+
+export {
+  moveProject,
+  orderProjects,
+  projectSummaryTarget,
+  sidebarProjectIdentity,
+} from '../lib/sidebar-project-preferences'
+
 import { experimentGroup, shortExperimentId } from '../lib/experiment-navigation'
 import {
   artifactNumber,
@@ -39,7 +43,12 @@ import {
   projectPagePath,
 } from '../lib/project-routes'
 import { queryKeys } from '../lib/query-keys'
-import { useUserPreferenceState } from '../lib/use-user-preference-state'
+import {
+  projectIdentity,
+  projectSummaryTarget,
+  sidebarProjectIdentity,
+  useSidebarProjects,
+} from '../lib/sidebar-project-preferences'
 import { cn } from '../lib/utils'
 import { GitDiffDialog } from './git-diff-dialog'
 import { GitStatusPill } from './git-status-pill'
@@ -59,22 +68,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from './ui/sidebar'
-
-/** The owner's project order (project identities), synced like other preferences. */
-const PROJECT_ORDER_KEY = 'memon:sidebar:project-order'
-
-export function projectSummaryTarget(project: ProjectSummary): ProjectTarget {
-  return project.mode === 'central'
-    ? ({ host: project.host, project: project.project } as ProjectTarget)
-    : project.project
-}
-
-export function sidebarProjectIdentity(target: ProjectTarget): string {
-  const host = projectHost(target)
-  return host
-    ? `h:${encodeURIComponent(host)}/p:${encodeURIComponent(projectName(target))}`
-    : projectName(target)
-}
 
 /**
  * `/<host>/<project>`. A hostless Project has no page route (the Web entry
@@ -170,47 +163,21 @@ function activeLocation(pathname: string): ActiveLocation | null {
   return { identity: sidebarProjectIdentity(target), section, number }
 }
 
-/** Projects in the saved order; projects the order does not know yet follow in API order. */
-export function orderProjects<T>(
-  projects: T[],
-  identity: (project: T) => string,
-  order: readonly string[],
-): T[] {
-  const rank = new Map(order.map((key, index) => [key, index]))
-  return projects
-    .map((project, index) => ({ project, index, rank: rank.get(identity(project)) }))
-    .sort(
-      (a, b) =>
-        (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) ||
-        a.index - b.index,
-    )
-    .map((entry) => entry.project)
-}
-
-/** Move `dragged` to `target`'s position (before it when moving up, after it when moving down). */
-export function moveProject(order: readonly string[], dragged: string, target: string): string[] {
-  const from = order.indexOf(dragged)
-  const to = order.indexOf(target)
-  if (from < 0 || to < 0 || from === to) return [...order]
-  const next = [...order]
-  next.splice(from, 1)
-  next.splice(to, 0, dragged)
-  return next
-}
-
 export function AppSidebar() {
-  const { role, scopeProjects, scopeProjectRefs, account } = useSession()
+  const { role, account } = useSession()
   const canSeeClusters = account?.capabilities.includes('access_clusters') === true
   const documentOnly = useIsDocumentOnlyViewer()
   const [diffDialogProject, setDiffDialogProject] = useState<ProjectTarget | null>(null)
   const pathname = usePathname() ?? ''
   const active = activeLocation(pathname)
 
-  const { data: projectsData, isError: projectsFailed } = useQuery({
-    queryKey: queryKeys.projects(),
-    queryFn: fetchProjects,
-    staleTime: 60_000,
-  })
+  const {
+    projects: orderedProjects,
+    isLoading: projectsLoading,
+    isError: projectsFailed,
+    isHidden,
+    move,
+  } = useSidebarProjects()
   const { data: hostsData } = useQuery({
     queryKey: queryKeys.hosts(),
     queryFn: fetchHosts,
@@ -221,27 +188,15 @@ export function AppSidebar() {
     () => new Map((hostsData?.hosts ?? []).map((host) => [host.host, host])),
     [hostsData],
   )
-  const allProjects = projectsData?.projects ?? []
-  const visible = allProjects.filter((project) =>
-    project.mode === 'central'
-      ? role === 'owner' ||
-        (role === 'viewer' &&
-          (scopeProjectRefs ?? []).some(
-            (scope) => scope.host === project.host && scope.project === project.project,
-          ))
-      : role !== 'viewer' || scopeProjects.includes(project.project),
+  const identityOf = projectIdentity
+  // Hidden Projects stay out of the sidebar, except the one this page is in.
+  const projects = orderedProjects.filter(
+    (project) => !isHidden(identityOf(project)) || active?.identity === identityOf(project),
   )
-  const identityOf = (project: ProjectSummary) =>
-    sidebarProjectIdentity(projectSummaryTarget(project))
-
-  const [storedOrder, setStoredOrder] = useUserPreferenceState<string[]>(PROJECT_ORDER_KEY, [])
-  const order = Array.isArray(storedOrder) ? storedOrder : []
-  const projects = orderProjects(visible, identityOf, order)
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const drop = (target: string) => {
-    if (dragging && dragging !== target)
-      setStoredOrder(moveProject(projects.map(identityOf), dragging, target))
+    if (dragging && dragging !== target) move(dragging, target)
     setDragging(null)
     setDropTarget(null)
   }
@@ -303,11 +258,20 @@ export function AppSidebar() {
         })}
         {projects.length === 0 && (
           <div className="px-2 py-3 text-xs text-sidebar-foreground/60">
-            {projectsData
-              ? 'No projects available'
-              : projectsFailed
-                ? 'Projects are unavailable'
-                : 'Loading projects…'}
+            {orderedProjects.length > 0 ? (
+              <>
+                All projects are hidden.{' '}
+                <Link href="/manage/preferences" className="underline underline-offset-2">
+                  Preferences
+                </Link>
+              </>
+            ) : projectsFailed ? (
+              'Projects are unavailable'
+            ) : projectsLoading ? (
+              'Loading projects…'
+            ) : (
+              'No projects available'
+            )}
           </div>
         )}
       </SidebarContent>

@@ -31,6 +31,7 @@ export async function readSerializedSession(): Promise<SerializedSession> {
   return {
     account: account
       ? {
+          id: account.id,
           username: account.username,
           level: account.level,
           capabilities: [...capabilitiesOf(account.level)],

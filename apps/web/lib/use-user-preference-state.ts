@@ -1,6 +1,7 @@
 'use client'
 
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
+import { type SessionAccount, useAccount } from '../components/session-provider'
 
 type ServerState = 'pending' | 'enabled' | 'browser-only' | 'unavailable'
 
@@ -29,12 +30,33 @@ type ServerWriteResult =
   | { status: 'unavailable' }
 
 const LOCAL_SYNC_KEY_PREFIX = 'memon:ui-preference-sync:'
+/** Same-tab notice that a browser preference changed; `detail` is its local key. */
+const LOCAL_CHANGE_EVENT = 'memon:preference'
+const SUPER_ADMIN_ID = 1
 const serverWriteChains = new Map<string, Promise<ServerWriteResult>>()
 const serverWritesByMutation = new Map<string, Promise<ServerWriteResult>>()
 let mutationSequence = 0
 
 function localSyncKey(key: string): string {
   return `${LOCAL_SYNC_KEY_PREFIX}${key}`
+}
+
+/**
+ * The browser key of `key` for this account. The super admin and sessions
+ * without an account keep the original keys; every other account gets its own
+ * namespace so accounts sharing a browser never read each other's cache.
+ */
+export function localPreferenceKey(
+  key: string,
+  account: Pick<SessionAccount, 'id'> | null | undefined,
+): string {
+  const id = account?.id
+  return typeof id === 'number' && id !== SUPER_ADMIN_ID ? `memon:account:${id}:${key}` : key
+}
+
+function announceLocalChange(localKey: string): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT, { detail: localKey }))
 }
 
 function readLocalPreference<T>(key: string, fallback: T): LocalPreference<T> {
@@ -137,6 +159,7 @@ function writeServerHydration<T>(key: string, value: T, updatedAt: number): void
       : {}),
     serverUpdatedAt: updatedAt,
   })
+  if (previousJson !== serialized) announceLocalChange(key)
 }
 
 async function readServerPreference<T>(key: string): Promise<ServerReadResult<T>> {
@@ -199,6 +222,7 @@ async function writeServerPreference<T>(key: string, value: T): Promise<ServerWr
 
 function acknowledgeServerWrite<T>(
   key: string,
+  serverKey: string,
   valueJson: string,
   mutationId: string,
   updatedAt: number,
@@ -220,15 +244,22 @@ function acknowledgeServerWrite<T>(
   // SQLite after the newer request from another hook or tab.
   if (currentJson !== null && currentSync?.mutationId) {
     try {
-      void enqueueServerPreferenceWrite(key, JSON.parse(currentJson) as T, currentSync.mutationId)
+      void enqueueServerPreferenceWrite(
+        key,
+        serverKey,
+        JSON.parse(currentJson) as T,
+        currentSync.mutationId,
+      )
     } catch {
       // A malformed browser record will be reconciled by normal hydration.
     }
   }
 }
 
+/** `key` is the browser key (chains and acknowledgement); `serverKey` the stored row. */
 function enqueueServerPreferenceWrite<T>(
   key: string,
+  serverKey: string,
   value: T,
   mutationId: string,
 ): Promise<ServerWriteResult> {
@@ -247,13 +278,13 @@ function enqueueServerPreferenceWrite<T>(
     })
   const request = previous
     .catch((): ServerWriteResult => ({ status: 'unavailable' }))
-    .then(() => writeServerPreference(key, value))
+    .then(() => writeServerPreference(serverKey, value))
 
   let tracked: Promise<ServerWriteResult>
   tracked = request
     .then((result) => {
       if (result.status === 'saved') {
-        acknowledgeServerWrite<T>(key, valueJson, mutationId, result.updatedAt)
+        acknowledgeServerWrite<T>(key, serverKey, valueJson, mutationId, result.updatedAt)
       }
       return result
     })
@@ -270,16 +301,17 @@ function enqueueServerPreferenceWrite<T>(
 }
 
 /**
- * Browser-first preference state with owner-only SQLite reconciliation.
+ * Browser-first preference state reconciled with the account's SQLite rows.
  *
  * A durable dirty marker proves that a present browser value came from a real
  * user mutation and remains authoritative until that exact mutation is
  * acknowledged. A missing or clean browser record accepts server hydration.
  */
 export function useUserPreferenceState<T>(
-  key: string,
+  serverKey: string,
   initial: T,
 ): [T, (next: SetStateAction<T>) => void] {
+  const key = localPreferenceKey(serverKey, useAccount())
   const [value, setValue] = useState<T>(initial)
   const initialRef = useRef(initial)
   const valueRef = useRef(value)
@@ -291,14 +323,14 @@ export function useUserPreferenceState<T>(
   const enqueueServerWrite = useCallback(
     (next: T, mutationId: string) => {
       const generation = generationRef.current
-      void enqueueServerPreferenceWrite(key, next, mutationId).then((result) => {
+      void enqueueServerPreferenceWrite(key, serverKey, next, mutationId).then((result) => {
         if (generation !== generationRef.current) return
         if (result.status === 'saved') serverStateRef.current = 'enabled'
         else if (result.status === 'browser-only') serverStateRef.current = 'browser-only'
         else serverStateRef.current = 'unavailable'
       })
     },
-    [key],
+    [key, serverKey],
   )
 
   useEffect(() => {
@@ -318,7 +350,7 @@ export function useUserPreferenceState<T>(
       enqueueServerWrite(local.value, localSync.mutationId)
     }
 
-    void readServerPreference<T>(key).then((server) => {
+    void readServerPreference<T>(serverKey).then((server) => {
       if (generation !== generationRef.current) return
       if (server.status === 'browser-only') {
         serverStateRef.current = 'browser-only'
@@ -382,7 +414,36 @@ export function useUserPreferenceState<T>(
     return () => {
       if (generation === generationRef.current) generationRef.current += 1
     }
-  }, [enqueueServerWrite, key])
+  }, [enqueueServerWrite, key, serverKey])
+
+  // Another hook instance of this key (in this tab or another) changed the
+  // browser value: adopt it, so a sidebar beside a settings page stays current.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const adopt = () => {
+      const raw = readLocalPreferenceJson(key)
+      if (raw === null || raw === serializePreference(valueRef.current)) return
+      try {
+        const next = JSON.parse(raw) as T
+        valueRef.current = next
+        setValue(next)
+      } catch {
+        // A malformed record is reconciled by normal hydration.
+      }
+    }
+    const onLocal = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === key) adopt()
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === key) adopt()
+    }
+    window.addEventListener(LOCAL_CHANGE_EVENT, onLocal)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(LOCAL_CHANGE_EVENT, onLocal)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [key])
 
   const update = useCallback(
     (action: SetStateAction<T>) => {
@@ -407,6 +468,7 @@ export function useUserPreferenceState<T>(
             ? { serverUpdatedAt: previousSync.serverUpdatedAt }
             : {}),
         })
+        announceLocalChange(key)
       }
 
       if (serverStateRef.current !== 'browser-only') enqueueServerWrite(next, mutationId)

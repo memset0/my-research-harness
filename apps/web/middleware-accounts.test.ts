@@ -116,13 +116,24 @@ describe('account levels in middleware', () => {
   it('denies users and guests every gated surface and every write', async () => {
     for (const uid of [3, 4]) {
       expect((await call(uid, '/api/clusters')).status).toBe(403)
-      expect((await call(uid, '/manage', 'GET', { accept: 'text/html' })).status).toBe(403)
       expect((await call(uid, '/api/admin/accounts', 'POST')).status).toBe(403)
       expect((await call(uid, '/api/project-access')).status).toBe(403)
       expect((await call(uid, '/manage/access', 'GET', { accept: 'text/html' })).status).toBe(403)
       expect((await call(uid, '/api/traffic')).status).toBe(403)
       expect((await call(uid, '/api/shares', 'POST')).status).toBe(403)
     }
+  })
+
+  it('opens Settings preferences and own UI preferences to every account', async () => {
+    for (const uid of [1, 2, 3, 4]) {
+      expect(passes(await call(uid, '/manage', 'GET', { accept: 'text/html' }))).toBe(true)
+      expect(passes(await call(uid, '/manage/preferences', 'GET', { accept: 'text/html' }))).toBe(
+        true,
+      )
+      expect(passes(await call(uid, '/api/ui-preferences?key=k'))).toBe(true)
+      expect(passes(await call(uid, '/api/ui-preferences', 'PUT'))).toBe(true)
+    }
+    expect((await call(null, '/api/ui-preferences?key=k')).status).toBe(401)
   })
 
   it('lets users and guests sign out', async () => {
@@ -152,7 +163,7 @@ describe('account levels in middleware', () => {
     expect((await call(2, '/api/wiki/W0001?host=host-a&project=project-b')).status).toBe(403)
     // Owner-only routes that name no Project stay super-admin only; host-qualified
     // Project writes are authorized by the central gateway, not here.
-    expect((await call(2, '/api/ui-preferences', 'PUT')).status).toBe(403)
+    expect((await call(2, '/api/projects', 'POST')).status).toBe(403)
     const user = await call(3, '/api/wiki/W0001?host=host-a&project=project-a')
     expect(role(user)).not.toBe('owner')
   })

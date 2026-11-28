@@ -20,6 +20,8 @@ export interface SessionDocumentScope {
 }
 
 export interface SessionAccount {
+  /** Absent only in sessions serialized before account ids were sent. */
+  id?: number
   username: string
   level: 'super_admin' | 'admin' | 'user' | 'guest'
   capabilities: string[]

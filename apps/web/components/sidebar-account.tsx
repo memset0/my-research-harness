@@ -1,6 +1,6 @@
 'use client'
 
-import { ChevronsUpDown, LogOut, Shield } from 'lucide-react'
+import { ChevronsUpDown, LogOut, Settings } from 'lucide-react'
 import Link from 'next/link'
 import { useAccount } from './session-provider'
 import {
@@ -20,7 +20,7 @@ const LEVEL_LABEL = {
   guest: 'Guest',
 } as const
 
-/** Bottom-left account entry: who is signed in, the admin area and sign-out. */
+/** Bottom-left account entry: who is signed in, Settings (with the admin sections) and sign-out. */
 export function SidebarAccount() {
   const account = useAccount()
   if (!account) return null
@@ -40,8 +40,8 @@ export function SidebarAccount() {
           {account.adminArea && (
             <DropdownMenuItem asChild>
               <Link href="/manage">
-                <Shield />
-                Admin
+                <Settings />
+                Settings
               </Link>
             </DropdownMenuItem>
           )}

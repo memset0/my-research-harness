@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useUserPreferenceState } from './use-user-preference-state'
+import { SessionProvider } from '../components/session-provider'
+import { localPreferenceKey, useUserPreferenceState } from './use-user-preference-state'
 
 const KEY = 'memon:test:preferences'
 const INITIAL = { filters: [] as string[] }
@@ -354,6 +355,68 @@ function readSyncState(key: string): Record<string, unknown> {
 
 function putCalls(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls.filter((call) => call[1]?.method === 'PUT')
+}
+
+describe('account-scoped browser cache', () => {
+  const account = (id: number) => ({
+    role: 'viewer' as const,
+    scopeProjects: [],
+    account: { id, username: `u${id}`, level: 'user' as const, capabilities: [], adminArea: true },
+  })
+
+  it('keeps the super admin on the original keys and namespaces other accounts', () => {
+    expect(localPreferenceKey(KEY, null)).toBe(KEY)
+    expect(localPreferenceKey(KEY, { id: 1 })).toBe(KEY)
+    expect(localPreferenceKey(KEY, { id: 7 })).toBe(`memon:account:7:${KEY}`)
+  })
+
+  it('renders an account from its own cache and never from another account', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({ filters: ['owner'] }))
+    window.localStorage.setItem(`memon:account:7:${KEY}`, JSON.stringify({ filters: ['seven'] }))
+    let resolveFetch: (value: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockReturnValue(new Promise<Response>((resolve) => (resolveFetch = resolve))),
+    )
+
+    const { unmount } = render(
+      <SessionProvider value={account(7)}>
+        <Harness />
+      </SessionProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText('preference')).toHaveTextContent('{"filters":["seven"]}'),
+    )
+    unmount()
+    render(
+      <SessionProvider value={account(8)}>
+        <Harness />
+      </SessionProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText('preference')).toHaveTextContent('{"filters":[]}'),
+    )
+    resolveFetch(jsonResponse({ found: false }))
+  })
+
+  it('updates another mounted instance of the same key', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ found: false })))
+    render(
+      <>
+        <div data-testid="a">
+          <Harness />
+        </div>
+        <ReadOnly />
+      </>,
+    )
+    fireEvent.click(screen.getByText('Change'))
+    await waitFor(() => expect(screen.getByLabelText('mirror')).toHaveTextContent('["new"]'))
+  })
+})
+
+function ReadOnly() {
+  const [preference] = useUserPreferenceState(KEY, INITIAL)
+  return <output aria-label="mirror">{JSON.stringify(preference.filters)}</output>
 }
 
 function jsonResponse(value: unknown): Response {

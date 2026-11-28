@@ -37,7 +37,7 @@ export default async function ManageLayout({ children }: { children: React.React
               work via shadcn's SidebarProvider. */}
         <header className="flex h-12 items-center gap-2 border-b border-border bg-background px-3">
           <SidebarTrigger />
-          <span className="text-xs font-medium text-muted-foreground">Admin</span>
+          <span className="text-xs font-medium text-muted-foreground">Settings</span>
           <AdminNav sections={sections} />
         </header>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
