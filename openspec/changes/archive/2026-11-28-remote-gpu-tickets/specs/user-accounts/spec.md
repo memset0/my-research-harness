@@ -1,32 +1,8 @@
 # Spec Delta
 
-## RENAMED Requirements
+## ADDED Requirements
 
-- FROM: `### Requirement: Admins have owner reach on their granted Projects`
-- TO: `### Requirement: Admins have owner reach on every Project`
-
-- FROM: `### Requirement: Admins manage user read grants on their granted Projects`
-- TO: `### Requirement: Admins manage user read grants on every Project`
-
-## MODIFIED Requirements
-
-### Requirement: Capabilities derive from the level
-The levels SHALL grant these capabilities, and route handlers and navigation SHALL check capabilities rather than raw levels:
-
-| capability | super_admin | admin | user | guest |
-|---|---|---|---|---|
-| `manage_accounts` (accounts) | yes | no | no | no |
-| `configure_instance` (file access and other instance settings) | yes | no | no | no |
-| `access_clusters` (cluster monitoring, GPU pool) | yes | yes | no | no |
-| `manage_project_grants` (user read grants) | all Projects | all Projects | no | no |
-| Project reach | full owner reach, all Projects | full owner reach (reads and writes), all Projects | read-only, granted Projects/documents | share links and public pages only |
-
-#### Scenario: Admin lacks instance configuration
-- **GIVEN** an `admin` session
-- **WHEN** it requests the Users card's API or the file-access settings API
-- **THEN** the response is `403` and no configuration is read or written
-
-### Requirement: Non-super-admin accounts are scoped identities
+### Requirement: User and guest accounts are scoped identities
 A `user` or `guest` session SHALL be evaluated like a share viewer, scoped to a user's read grants or to nothing for a guest, each merged with valid `memon-shares` entries. An `admin` session SHALL reach every configured Project as below. Other `mutating`, `shell` or `global` routes SHALL be refused with `403` for these accounts unless a held capability or the admin rule below admits them.
 
 #### Scenario: User reaches a granted Project only
@@ -83,7 +59,37 @@ A request from an `admin` that addresses exactly one configured Project SHALL be
 - **WHEN** ada grants access to a name that does not exist, to a disabled account, and to another admin's name
 - **THEN** all requests fail with the same status and body
 
+## MODIFIED Requirements
+
+### Requirement: Capabilities derive from the level
+The levels SHALL grant these capabilities, and route handlers and navigation SHALL check capabilities rather than raw levels:
+
+| capability | super_admin | admin | user | guest |
+|---|---|---|---|---|
+| `manage_accounts` (accounts) | yes | no | no | no |
+| `configure_instance` (file access and other instance settings) | yes | no | no | no |
+| `access_clusters` (cluster monitoring, GPU pool) | yes | yes | no | no |
+| `manage_project_grants` (user read grants) | all Projects | all Projects | no | no |
+| Project reach | full owner reach, all Projects | full owner reach (reads and writes), all Projects | read-only, granted Projects/documents | share links and public pages only |
+
+#### Scenario: Admin lacks instance configuration
+- **GIVEN** an `admin` session
+- **WHEN** it requests the Users card's API or the file-access settings API
+- **THEN** the response is `403` and no configuration is read or written
+
 ## REMOVED Requirements
+
+### Requirement: Admins have owner reach on their granted Projects
+**Reason**: Admins reach every Project, so per-Project admin grants are retired and the granted-Project scenarios no longer hold; restated as "Admins have owner reach on every Project".
+**Migration**: None beyond the retired admin Project grants below; no admin loses access.
+
+### Requirement: Admins manage user read grants on their granted Projects
+**Reason**: Admins reach every Project, so per-Project admin grants are retired and the granted-Project scenarios no longer hold; restated as "Admins manage user read grants on every Project".
+**Migration**: None beyond the retired admin Project grants below; no admin loses access.
+
+### Requirement: Non-super-admin accounts are scoped identities
+**Reason**: Admins are no longer scoped to granted Projects, so only `user` and `guest` accounts remain scoped identities; the requirement is restated as "User and guest accounts are scoped identities", and the scenario "Ungranted Project is invisible to an admin" no longer holds.
+**Migration**: None; the replacement keeps the user, guest and sign-out behavior unchanged.
 
 ### Requirement: The super admin grants Projects to admins
 **Reason**: Admins reach every Project; GPU nodes give no isolation between Projects, so per-Project admin grants restricted nothing real.

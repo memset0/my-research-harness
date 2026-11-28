@@ -314,7 +314,7 @@ Central SHALL issue, list, validate and revoke new share tokens through a centra
 - **THEN** the token is issued from the central registry without writing to the Project
 
 ### Requirement: Owner manages scoped share links at `/api/shares`
-The dashboard SHALL expose owner-only `GET /api/shares[?host=&project=]`, `POST /api/shares` and `DELETE /api/shares/<id>`. Creation SHALL take `{host, project, scope, label?, expires?}` where scope is `{kind: "project"}` or `{kind: "experiment"|"wiki"|"report", id}` with an ID matching that kind's identity rule; it SHALL reject unknown Projects and, for document scope, documents absent from the published catalog. Central SHALL derive the landing path itself: the document's page for document scope; for Project scope, the current page path supplied by the client only when it lies under that Project's route, otherwise the Project root. The response SHALL include the full record and `share_url` (`<public-origin>/s/<token>`). Listing SHALL include each record's scope, landing path, label, creation and expiry, and the token so that the owner can copy a link. Requests without owner identity SHALL be rejected.
+The dashboard SHALL expose owner-only `GET /api/shares[?host=&project=]`, `POST /api/shares` and `DELETE /api/shares/<id>`. Creation SHALL take `{host, project, scope, label?, expires?}` where scope is `{kind: "project"}` or `{kind: "experiment"|"wiki"|"report", id}` with an ID matching that kind's identity rule; it SHALL reject unknown Projects and, for document scope, documents absent from the published catalog. Central SHALL derive the landing path itself: the document's page for document scope; for Project scope, the current page path supplied by the client only when it lies under that Project's route, otherwise the Project root. The response SHALL include the full record and `share_url` (`<public-origin>/s/<token>`). Listing SHALL include each record's scope, landing path, label, creation and expiry, creator, and the token so that the owner can copy a link. Every new record SHALL store the creating account's username; a record without one SHALL be listed as created by the super admin and flagged legacy. The super admin SHALL list and revoke every share. An admin SHALL create shares only on Projects granted to it, and SHALL list and revoke only shares it created; another creator's share SHALL answer like a missing one. Requests from any other identity SHALL be rejected.
 
 #### Scenario: Share one Wiki page
 - **WHEN** an owner on `/h/host-a/p/project-x/wiki/W0004` creates `{scope: {kind: "wiki", id: "W0004"}}`
@@ -329,6 +329,13 @@ The dashboard SHALL expose owner-only `GET /api/shares[?host=&project=]`, `POST 
 - **THEN** each record shows whether it opens the whole Project or one named document
 - **WHEN** the owner deletes one record
 - **THEN** its link no longer grants access
+
+#### Scenario: Admin sees only its own shares
+- **GIVEN** admin `ada` granted `{host-a, project-x}`, one share ada created there and one legacy share
+- **WHEN** ada lists shares and tries to revoke the legacy one
+- **THEN** the list holds only ada's share and the revoke answers `404`
+- **WHEN** the super admin lists shares
+- **THEN** both appear, ada's with creator `ada` and the other with the super admin as creator, flagged legacy
 
 ### Requirement: Share link `/s/<token>` lands on the issued page
 `GET /s/<token>` SHALL be an `anon` route. It SHALL validate the token against the central registry in constant time, reject unknown or expired tokens with the generic invalid-link page and a consumed rate-limit token, and on success add `{host, project, token}` to the `memon-shares` cookie and redirect (302) to the record's landing path. Cookie entries SHALL be deduplicated by token, not by Project, so that several document shares of one Project coexist, and the cookie SHALL keep at most 32 entries, dropping the oldest.
