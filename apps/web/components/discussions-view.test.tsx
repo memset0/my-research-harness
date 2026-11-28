@@ -55,6 +55,8 @@ describe('discussion answers', () => {
     if (type === 'confirm') await userEvent.click(screen.getByRole('radio', { name: 'Disagree' }))
     if (type === 'text')
       await userEvent.type(screen.getByLabelText('Your answer'), 'Keep it portable')
+    expect(screen.queryByLabelText('Comment')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Add comment' }))
     await userEvent.type(screen.getByLabelText('Comment'), 'Please keep export')
     await userEvent.click(screen.getByRole('button', { name: 'Send answer' }))
     await waitFor(() => expect(updated).toHaveBeenCalled())
@@ -85,6 +87,7 @@ describe('discussion answers', () => {
         onUpdated: vi.fn(async () => {}),
       }
     const { rerender } = render(<AnswerForm {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Add comment' }))
     await userEvent.type(screen.getByLabelText('Comment'), 'Unsent answer')
     rerender(<AnswerForm {...props} q={{ ...q, snapshot: 'changed' }} />)
     expect(screen.getByLabelText('Comment')).toHaveValue('Unsent answer')
@@ -94,7 +97,7 @@ describe('discussion answers', () => {
     )
     expect(screen.getByRole('button', { name: 'Send answer' })).toBeEnabled()
   })
-  it('keeps share viewers read-only while showing category and evidence', () => {
+  it('keeps share viewers read-only while showing category and collapsed evidence', async () => {
     const q = {
       ...question(),
       displayStatus: 'OPEN' as const,
@@ -117,6 +120,8 @@ describe('discussion answers', () => {
     )
     expect(screen.queryByRole('button', { name: 'Send answer' })).toBeNull()
     expect(screen.getByText('custom')).toBeInTheDocument()
+    expect(screen.queryByText('Evidence.')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Background and evidence' }))
     expect(screen.getByText('Evidence.')).toBeInTheDocument()
   })
   it('renders a subgoal with work, Report refs and a comment-only feedback form', async () => {

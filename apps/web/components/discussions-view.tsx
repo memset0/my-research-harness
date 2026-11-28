@@ -16,6 +16,7 @@ import {
   Hammer,
   Lock,
   MessageSquare,
+  MessageSquarePlus,
   MessagesSquare,
   RefreshCw,
   Sparkles,
@@ -657,7 +658,7 @@ export function QuestionCard({
     metadata = q.metadata
   const [expanded, setExpanded] = useSavedState<boolean>(
     `${storageKey}:expanded:${metadata?.id ?? q.line}`,
-    q.displayStatus !== 'DECIDED',
+    false,
   )
   const [followup, setFollowup] = useState(false)
   const [comparisonOpen, setComparisonOpen] = useState(false)
@@ -781,21 +782,23 @@ export function QuestionCard({
                 )}
               </Alert>
             )}
-            <Collapsible open={expanded} onOpenChange={setExpanded}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="-ml-2 text-muted-foreground [&[data-state=open]>svg]:rotate-90"
-                >
-                  <ChevronRight className="transition-transform" />
-                  Background and evidence
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="pt-1">
-                <Markdown {...markdownProps}>{q.body}</Markdown>
-              </CollapsibleContent>
-            </Collapsible>
+            {q.body.trim() && (
+              <Collapsible open={expanded} onOpenChange={setExpanded}>
+                <CollapsibleTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="-ml-2 text-muted-foreground [&[data-state=open]>svg]:rotate-90"
+                  >
+                    <ChevronRight className="transition-transform" />
+                    Background and evidence
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="pt-1">
+                  <Markdown {...markdownProps}>{q.body}</Markdown>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
             {doc.status === 'OPEN' && owner && (q.displayStatus !== 'DECIDED' || followup) ? (
               <AnswerForm
                 key={metadata.id}
@@ -971,11 +974,14 @@ export function AnswerForm({
   const [selected, setSelected] = useState<string[]>([]),
     [text, setText] = useState(''),
     [comment, setComment] = useState(''),
+    [commenting, setCommenting] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const request = useRef<{ payload: string; id: string } | null>(null)
   const [snapshot, setSnapshot] = useState(q.snapshot)
   const stale = snapshot !== q.snapshot
+  // Subgoal feedback is comment-only; other types reveal the comment on request.
+  const showComment = question.type === 'subgoal' || commenting || comment.trim() !== ''
   const adopt = () => {
     const v = question.prefer?.option
     if (v === undefined) return
@@ -1008,6 +1014,7 @@ export function AnswerForm({
       })
       request.current = null
       setComment('')
+      setCommenting(false)
       setText('')
       setSelected([])
       toast.success('Answer saved. Waiting for agent.')
@@ -1131,20 +1138,23 @@ export function AnswerForm({
           />
         </div>
       )}
-      <div className="grid gap-1.5">
-        <Label htmlFor={`${question.id}-comment`}>Comment</Label>
-        <Textarea
-          id={`${question.id}-comment`}
-          value={comment}
-          onChange={(event) => setComment(event.target.value)}
-          placeholder={
-            question.type === 'subgoal'
-              ? 'Annotate this subgoal or tell the agent what to change'
-              : 'Add context, ask a question or explain your choice'
-          }
-          rows={2}
-        />
-      </div>
+      {showComment && (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${question.id}-comment`}>Comment</Label>
+          <Textarea
+            id={`${question.id}-comment`}
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+            placeholder={
+              question.type === 'subgoal'
+                ? 'Annotate this subgoal or tell the agent what to change'
+                : 'Add context, ask a question or explain your choice'
+            }
+            rows={2}
+            autoFocus={question.type !== 'subgoal'}
+          />
+        </div>
+      )}
       {stale && (
         <Alert>
           <GitCompare />
@@ -1167,7 +1177,19 @@ export function AnswerForm({
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-2">
+        {!showComment && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mr-auto"
+            onClick={() => setCommenting(true)}
+          >
+            <MessageSquarePlus />
+            Add comment
+          </Button>
+        )}
         <Button
           type="submit"
           size="sm"
