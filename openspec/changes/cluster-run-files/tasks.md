@@ -20,7 +20,7 @@
 
 ## 5. Verification
 - [x] 5.1 Run the change-relevant tests and `openspec validate cluster-run-files --type change`.
-- [ ] 5.2 Live check on the deployed central with the cluster File Agent configured:
+- [x] 5.2 Live check on the deployed central with the cluster File Agent configured:
   - a cluster-only log of a real Run lists, reads and follows on the Run page;
   - a Report link to a cluster-only file opens;
   - stopping the agent gives 503 naming the cluster, and the Clusters page shows it as unreachable.
