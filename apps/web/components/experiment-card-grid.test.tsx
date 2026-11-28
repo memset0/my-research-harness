@@ -1,9 +1,12 @@
+import type { ProjectRef } from '@memon/core'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { type ExperimentListRow, fetchExperimentDocs } from '../lib/api'
 import { renderWithQuery } from '../test/utils'
 import { ExperimentCardGrid } from './experiment-card-grid'
+
+const PROJECT = { host: 'host-a', project: 'project-a' } as ProjectRef
 
 vi.mock('../lib/api', async (original) => ({
   ...(await original<typeof import('../lib/api')>()),
@@ -55,7 +58,7 @@ it('groups completed and running within ACTIVE, keeps paused warnings and reveal
       row('E0004-done', 'ACTIVE', 'COMPLETED'),
     ],
   })
-  const { container } = renderWithQuery(<ExperimentCardGrid project="project-a" />)
+  const { container } = renderWithQuery(<ExperimentCardGrid project={PROJECT} />)
   await screen.findByText('RUNNING')
   const active = container.querySelector('[data-experiment-group="ACTIVE"]') as HTMLElement
   expect(within(active).getByText('COMPLETED')).toBeInTheDocument()
@@ -86,7 +89,7 @@ it('search reaches distinct historical groups without mapping legacy RESOLVED to
       legacy,
     ],
   })
-  renderWithQuery(<ExperimentCardGrid project="project-a" />)
+  renderWithQuery(<ExperimentCardGrid project={PROJECT} />)
   await screen.findByRole('button', { name: 'Archived experiments (1)' })
   expect(screen.queryAllByRole('article')).toHaveLength(0)
   await userEvent.type(screen.getByRole('searchbox', { name: 'Search experiments' }), 'Research')
@@ -98,7 +101,7 @@ it('search reaches distinct historical groups without mapping legacy RESOLVED to
 
 it('does not report a failed request as an empty project', async () => {
   vi.mocked(fetchExperimentDocs).mockRejectedValue(new Error('Unavailable'))
-  renderWithQuery(<ExperimentCardGrid project="project-a" />)
+  renderWithQuery(<ExperimentCardGrid project={PROJECT} />)
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load experiments')
   expect(screen.queryByText('No experiments yet.')).not.toBeInTheDocument()
 })

@@ -52,7 +52,10 @@ export async function startSshFixture() {
       PasswordAuthentication: 'no',
       KbdInteractiveAuthentication: 'no',
       PubkeyAuthentication: 'yes',
-      UsePAM: 'no',
+      // Without PAM, sshd refuses a locked account, and root's password is
+      // usually locked; recent OpenSSH builds also drop `UsePAM no` support.
+      // A non-root sshd cannot use PAM, and its own account is not locked.
+      UsePAM: process.getuid?.() === 0 ? 'yes' : 'no',
       StrictModes: 'yes',
       AllowTcpForwarding: 'local',
       GatewayPorts: 'no',

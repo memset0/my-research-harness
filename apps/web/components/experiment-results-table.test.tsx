@@ -1,3 +1,4 @@
+import type { ProjectRef } from '@memon/core'
 // Render-only coverage: representative summaries render the expected
 // columns, rows, cell markers and empty states. Interactive behaviour (menus,
 // tooltips, hover cards, drag, typing) is deliberately not simulated here.
@@ -288,7 +289,7 @@ describe('ExperimentResultsTable', () => {
   it('surfaces malformed saved View settings and applies the valid saved filter', async () => {
     const experimentId = 'E0001-invalid-settings'
     window.localStorage.setItem(
-      `memon:results-table:research:${experimentId}:preferences`,
+      `memon:results-table:host-a:research:${experimentId}:preferences`,
       JSON.stringify({
         hiddenColumnIds: ['schema:gone'],
         statsDisplay: { 'metrics.loss': 'median' },
@@ -309,7 +310,7 @@ describe('ExperimentResultsTable', () => {
   it('renders the no-match state when saved filters exclude every row', async () => {
     const experimentId = 'E0001-no-match'
     window.localStorage.setItem(
-      `memon:results-table:research:${experimentId}:preferences`,
+      `memon:results-table:host-a:research:${experimentId}:preferences`,
       JSON.stringify({
         rowFilters: [{ id: 'none', columnId: 'status', operator: 'eq', value: 'FAILED' }],
       }),
@@ -324,7 +325,7 @@ function renderResults(experimentId: string, summary: ResultsSummaryPayload = RE
   return render(
     <ExperimentResultsTable
       summary={summary}
-      project="research"
+      project={{ host: 'host-a', project: 'research' } as ProjectRef}
       experimentId={experimentId}
       runIds={[RUN_A, RUN_B, RUN_C]}
     />,

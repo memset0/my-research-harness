@@ -20,7 +20,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await fs.chmod(join(root, '.memon/index/results'), 0o755).catch(() => undefined)
   await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -124,11 +123,12 @@ describe('loadResultsSummary', () => {
     expect(fid(refreshed!.summary)).toMatchObject({ values: { max: 20 } })
   })
 
-  it('returns the correct table and a RESULTS_CACHE_FAILED warning when the cache is read-only', async () => {
+  it('returns the correct table and a RESULTS_CACHE_FAILED warning when the cache cannot be written', async () => {
     await seeds()
-    await fs.mkdir(join(root, '.memon/index/results'), { recursive: true })
+    await fs.mkdir(join(root, '.memon/index'), { recursive: true })
     await fs.writeFile(join(root, '.memon/index/.gitignore'), '*\n')
-    await fs.chmod(join(root, '.memon/index/results'), 0o555)
+    // A file in place of results/ fails every cache write, also for root.
+    await fs.writeFile(join(root, '.memon/index/results'), '')
     const loaded = await loadResultsSummary(root, 'E0001-foo')
     expect(loaded?.written).toBe(false)
     expect(loaded?.warnings).toMatchObject([{ code: 'RESULTS_CACHE_FAILED', severity: 'warning' }])

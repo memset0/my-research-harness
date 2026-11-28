@@ -18,7 +18,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await fs.chmod(join(root, '.memon/index/events'), 0o755).catch(() => undefined)
   await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -96,9 +95,12 @@ describe('appendIndexEvent', () => {
     }
   })
 
-  it('returns INDEX_EVENT_FAILED when events/ is not writable and leaves no temp file', async () => {
+  it('returns INDEX_EVENT_FAILED when events/ cannot be written and leaves no temp file', async () => {
     await ensureIndexDirectory(resolveIndexPaths(root), { events: true })
-    await fs.chmod(join(root, '.memon/index/events'), 0o555)
+    // A file in place of events/ fails every write, also for root.
+    const eventsPath = join(root, '.memon/index/events')
+    await fs.rm(eventsPath, { recursive: true })
+    await fs.writeFile(eventsPath, '')
     const result = await appendIndexEvent({ projectRoot: root, role: 'cli' }, 'run.status', {
       upserts: {},
       removals: {},
@@ -107,7 +109,8 @@ describe('appendIndexEvent', () => {
     expect(result.warnings).toEqual([
       { code: 'INDEX_EVENT_FAILED', message: expect.stringContaining('not written') },
     ])
-    expect(await events()).toEqual([])
+    expect((await fs.readdir(join(root, '.memon/index'))).sort()).toEqual(['.gitignore', 'events'])
+    expect(await fs.readFile(eventsPath, 'utf8')).toBe('')
   })
 
   it('records writer, offset timestamp and no absolute path', async () => {

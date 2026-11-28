@@ -45,7 +45,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await fs.chmod(join(root, '.memon/index/events'), 0o755).catch(() => undefined)
   await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -300,9 +299,10 @@ describe('mutation primitives publish index events', () => {
   })
 
   it('an unwritable events/ directory leaves the write intact and returns a warning', async () => {
-    await fs.mkdir(join(root, '.memon/index/events'), { recursive: true })
+    await fs.mkdir(join(root, '.memon/index'), { recursive: true })
     await fs.writeFile(join(root, '.memon/index/.gitignore'), '*\n')
-    await fs.chmod(join(root, '.memon/index/events'), 0o555)
+    // A file in place of events/ fails every event write, also for root.
+    await fs.writeFile(join(root, '.memon/index/events'), '')
     const failing: MutationFs = nodeMutationFs
     const result = await setRunStatus({
       fs: failing,

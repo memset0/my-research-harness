@@ -338,23 +338,16 @@ describe('memon experiment results (FS v9)', () => {
     expect(missing.exitCode).toBe(4)
   })
 
-  it.skipIf(process.getuid?.() === 0)(
-    'reads successfully without trying to write a read-only cache',
-    async () => {
-      await seed(project)
-      await project.write('.memon/index/.gitignore', '*\n')
-      await fs.mkdir(join(project.root, '.memon/index/results'), { recursive: true })
-      await fs.chmod(join(project.root, '.memon/index/results'), 0o500)
-      try {
-        const out = await table()
-        expect(out.exitCode).toBe(0)
-        expect(out.json.rows).toHaveLength(5)
-        expect(out.json.warnings.map((warning: { code: string }) => warning.code)).toEqual([])
-      } finally {
-        await fs.chmod(join(project.root, '.memon/index/results'), 0o700)
-      }
-    },
-  )
+  it('reads successfully without trying to write an unwritable cache', async () => {
+    await seed(project)
+    await project.write('.memon/index/.gitignore', '*\n')
+    // A file in place of results/ fails any cache write, also for root.
+    await fs.writeFile(join(project.root, '.memon/index/results'), '')
+    const out = await table()
+    expect(out.exitCode).toBe(0)
+    expect(out.json.rows).toHaveLength(5)
+    expect(out.json.warnings.map((warning: { code: string }) => warning.code)).toEqual([])
+  })
 
   it('summarizes columns, annotations and Variant identities without cell values', async () => {
     await seed(project)
