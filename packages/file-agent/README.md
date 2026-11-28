@@ -174,8 +174,8 @@ Before changing project data, the agent durably advances the record to `pending`
 Completed replies replay without acquiring source capacity. A crash with a pending
 record remains uncertain and never repeats the mutation automatically.
 
-Default limits: 16 MiB whole-file body, 1 MiB range, 128 batch members, 10 concurrent
-source operations and 10,000 replay records. `X-Memon-Concurrency` can request a
+Default limits: 16 MiB whole-file body, 1 MiB range, 128 batch members, 32 concurrent
+source operations (`limits.maxConcurrent`) and 10,000 replay records. `X-Memon-Concurrency` can request a
 lower admission limit, never raise the server maximum. Descriptor-held source
 slots outlive a caller disconnect while the physical operation is still running.
 
@@ -196,8 +196,11 @@ The port is the one a Report manifest names; the host comes only from this
 operator config (an IP address or DNS name, each port at most once), so a
 document can never point the agent at another host. An unreachable or slow
 upstream answers `SOURCE_UNAVAILABLE` like a stopped local one (5 s connect,
-10 s response headers). Agents with host support advertise `service-hosts-v1`;
+60 s response headers). Agents with host support advertise `service-hosts-v1`;
 older agents refuse the object form at load. File access alone grants no
-service access. Services use a separate bounded admission pool. No process
+service access. Services use a separate bounded admission pool of
+`limits.maxServiceConcurrent` (default 32) short requests plus the same number
+of long-lived streams (WebSocket upgrades and `text/event-stream` requests); a
+request waits up to 10 s for a free slot before `LIMIT_EXCEEDED` (429). No process
 starts or stops and no manifest parsing happens here. Central
 must be upgraded separately from this independent source agent.

@@ -76,13 +76,12 @@ func validServicePorts(ports []ServicePort) bool {
 // and their configured hosts, never document manifests, commands, or
 // application lifecycle.
 func (s *Server) serveService(w http.ResponseWriter, r *http.Request) {
-	select {
-	case s.serviceCapacity <- struct{}{}:
-		defer func() { <-s.serviceCapacity }()
-	default:
+	release, ok := s.admitService(r)
+	if !ok {
 		respondError(w, fail("LIMIT_EXCEEDED"))
 		return
 	}
+	defer release()
 	state, release := s.acquireState()
 	defer release()
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/v1/services/"), "/", 3)
@@ -137,7 +136,7 @@ func (s *Server) serveService(w http.ResponseWriter, r *http.Request) {
 	// A remote upstream that cannot be reached fails like a stopped local one.
 	proxy.Transport = &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-		ResponseHeaderTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: serviceResponseHeaderTimeout,
 		DisableKeepAlives:     true,
 	}
 	proxy.Director = func(out *http.Request) {
@@ -167,4 +166,39 @@ func (s *Server) serveService(w http.ResponseWriter, r *http.Request) {
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) { respondError(w, fail("SOURCE_UNAVAILABLE")) }
 	proxy.ServeHTTP(w, r)
+}
+
+// Slow dashboards may compute a response for tens of seconds before headers.
+const serviceResponseHeaderTimeout = 60 * time.Second
+
+// A burst briefly waits for a slot instead of failing immediately.
+var serviceAdmissionWait = 10 * time.Second
+
+// serviceStream reports long-lived requests (SSE, WebSocket) that hold their
+// connection open; they use a separate pool so they never block short requests.
+func serviceStream(r *http.Request) bool {
+	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
+		strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream")
+}
+
+func (s *Server) admitService(r *http.Request) (func(), bool) {
+	pool := s.serviceCapacity
+	if serviceStream(r) {
+		pool = s.streamCapacity
+	}
+	release := func() { <-pool }
+	select {
+	case pool <- struct{}{}:
+		return release, true
+	default:
+	}
+	timer := time.NewTimer(serviceAdmissionWait)
+	defer timer.Stop()
+	select {
+	case pool <- struct{}{}:
+		return release, true
+	case <-timer.C:
+	case <-r.Context().Done():
+	}
+	return nil, false
 }

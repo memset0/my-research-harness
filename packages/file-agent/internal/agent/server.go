@@ -37,6 +37,7 @@ type snapshot struct {
 }
 type Server struct {
 	serviceCapacity chan struct{}
+	streamCapacity  chan struct{}
 	mu              sync.Mutex
 	current         *snapshot
 	limits          Limits
@@ -154,7 +155,7 @@ func NewServer(cfg Config) (*Server, error) {
 	for name := range groups {
 		groups[name] = max(1, cfg.Limits.MaxConcurrent/max(1, len(groups)))
 	}
-	return &Server{serviceCapacity: make(chan struct{}, cfg.Limits.MaxConcurrent), current: state, limits: cfg.Limits, capacity: make(chan struct{}, cfg.Limits.MaxConcurrent*4), replay: replay, groupCaps: groups, handles: newReadHandles()}, nil
+	return &Server{serviceCapacity: make(chan struct{}, cfg.Limits.MaxServiceConcurrent), streamCapacity: make(chan struct{}, cfg.Limits.MaxServiceConcurrent), current: state, limits: cfg.Limits, capacity: make(chan struct{}, cfg.Limits.MaxConcurrent*4), replay: replay, groupCaps: groups, handles: newReadHandles()}, nil
 }
 func (s *Server) Reload(cfg Config) error {
 	if cfg.Limits != s.limits {
@@ -538,6 +539,6 @@ func requestConcurrency(r *http.Request, maximum int) int {
 
 func (s *Server) advertisedLimits() map[string]any {
 	return map[string]any{"maxBodyBytes": s.limits.MaxBodyBytes, "maxRangeBytes": s.limits.MaxRangeBytes,
-		"maxBatchItems": s.limits.MaxBatchItems, "maxConcurrent": s.limits.MaxConcurrent,
+		"maxBatchItems": s.limits.MaxBatchItems, "maxConcurrent": s.limits.MaxConcurrent, "maxServiceConcurrent": s.limits.MaxServiceConcurrent,
 		"replayRetentionMs": s.limits.ReplayRetentionMs, "maxReadHandles": maxReadHandles, "readHandleIdleMs": readHandleTTL.Milliseconds()}
 }

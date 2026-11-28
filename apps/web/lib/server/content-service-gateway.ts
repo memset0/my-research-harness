@@ -684,7 +684,8 @@ export function createContentServiceGateway(
       method: route.health ? 'HEAD' : request.method,
       headers,
     })
-    const timeout = setTimeout(() => call.destroy(new Error('Service did not answer')), 10_000)
+    // Matches the File Agent's upstream header timeout; slow dashboards compute for tens of seconds.
+    const timeout = setTimeout(() => call.destroy(new Error('Service did not answer')), 60_000)
     call.once('response', () => clearTimeout(timeout))
     call.once('upgrade', () => clearTimeout(timeout))
     call.once('close', () => clearTimeout(timeout))
@@ -786,8 +787,17 @@ export function createContentServiceGateway(
             resolved.target!.expectedSourceIdentity &&
             incoming.headers['x-memon-source-identity'] !== resolved.target!.expectedSourceIdentity
           ) {
-            if (measured) measured.status = 503
             incoming.destroy()
+            // The agent's admission pool is full: say so instead of blaming the grant.
+            if (incoming.statusCode === 429) {
+              if (measured) measured.status = 429
+              writeImmediate(request, response, 429, { 'Retry-After': '1' }, [], {
+                code: 'LIMIT_EXCEEDED',
+                message: 'File Agent service forwarding is busy; retry shortly',
+              })
+              return
+            }
+            if (measured) measured.status = 503
             writeImmediate(request, response, 503, {}, [], {
               code: 'SOURCE_UNAVAILABLE',
               message: 'File Agent service forwarding is unavailable or requires an upgrade/grant',

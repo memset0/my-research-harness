@@ -73,9 +73,23 @@ func TestServiceGrantPortPinAndAdmission(t *testing.T) {
 	if other.StatusCode != 403 {
 		t.Fatal(other.StatusCode)
 	}
+	if cap(handler.serviceCapacity) != 32 || cap(handler.streamCapacity) != 32 {
+		t.Fatal("default service capacity", cap(handler.serviceCapacity))
+	}
+	previousWait := serviceAdmissionWait
+	serviceAdmissionWait = 300 * time.Millisecond
+	defer func() { serviceAdmissionWait = previousWait }()
 	for i := 0; i < cap(handler.serviceCapacity); i++ {
 		handler.serviceCapacity <- struct{}{}
 	}
+	// A slot freed while the request waits admits it instead of failing.
+	go func() { time.Sleep(100 * time.Millisecond); <-handler.serviceCapacity }()
+	queued := call(path, project.Identity())
+	queued.Body.Close()
+	if queued.StatusCode != 200 {
+		t.Fatal("queued request", queued.StatusCode)
+	}
+	handler.serviceCapacity <- struct{}{}
 	limited := call(path, project.Identity())
 	limited.Body.Close()
 	if limited.StatusCode != 429 {
@@ -85,6 +99,17 @@ func TestServiceGrantPortPinAndAdmission(t *testing.T) {
 	files.Body.Close()
 	if files.StatusCode != 200 {
 		t.Fatal("services starved files", files.StatusCode)
+	}
+	streamReq, _ := http.NewRequest("GET", host.URL+path, nil)
+	streamReq.Header.Set("X-Memon-Expected-Source-Identity", project.Identity())
+	streamReq.Header.Set("Accept", "text/event-stream")
+	stream, err := client.Do(streamReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.Body.Close()
+	if stream.StatusCode != 200 {
+		t.Fatal("short requests starved a stream", stream.StatusCode)
 	}
 	for len(handler.serviceCapacity) > 0 {
 		<-handler.serviceCapacity

@@ -61,11 +61,16 @@ type Limits struct {
 	MaxConcurrent     int   `json:"maxConcurrent"`
 	ReplayRetentionMs int64 `json:"replayRetentionMs"`
 	MaxReplayRecords  int   `json:"-"`
+	// Forwarded application requests have their own admission, so a busy
+	// dashboard cannot starve file reads or the other way round.
+	MaxServiceConcurrent int `json:"maxServiceConcurrent"`
 }
 
-func DefaultLimits() Limits { return Limits{16 << 20, 1 << 20, 128, 10, 24 * 60 * 60 * 1000, 10000} }
+func DefaultLimits() Limits {
+	return Limits{16 << 20, 1 << 20, 128, 32, 24 * 60 * 60 * 1000, 10000, 32}
+}
 func (l Limits) valid() bool {
-	return l.MaxBodyBytes > 0 && l.MaxRangeBytes > 0 && l.MaxBodyBytes <= 1<<30 && l.MaxRangeBytes <= l.MaxBodyBytes && l.MaxBatchItems > 0 && l.MaxBatchItems <= 4096 && l.MaxConcurrent > 0 && l.MaxConcurrent <= 1024 && l.ReplayRetentionMs > 0 && l.MaxReplayRecords > 0
+	return l.MaxBodyBytes > 0 && l.MaxRangeBytes > 0 && l.MaxBodyBytes <= 1<<30 && l.MaxRangeBytes <= l.MaxBodyBytes && l.MaxBatchItems > 0 && l.MaxBatchItems <= 4096 && l.MaxConcurrent > 0 && l.MaxConcurrent <= 1024 && l.ReplayRetentionMs > 0 && l.MaxReplayRecords > 0 && l.MaxServiceConcurrent > 0 && l.MaxServiceConcurrent <= 1024
 }
 
 type ProjectConfig struct {

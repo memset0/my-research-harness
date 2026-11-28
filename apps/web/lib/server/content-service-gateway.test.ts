@@ -284,6 +284,31 @@ describe('content service gateway', () => {
     // An application's own non-token `share` parameter passes through.
     expect((await fetch(`${url}?share=mine`, { headers: { cookie } })).status).toBe(200)
   })
+  it('reports a busy File Agent as 429 and a foreign source as 503', async () => {
+    let busy = true
+    const agent = createServer((_req, res) => {
+      if (busy) {
+        res.writeHead(429, { 'content-type': 'application/json' })
+        res.end('{"error":{"code":"LIMIT_EXCEEDED"}}')
+        return
+      }
+      res.end('no identity')
+    })
+    const agentPort = await listen(agent)
+    const gateway = await setup(8792, {
+      target: async () => ({
+        url: new URL(`http://127.0.0.1:${agentPort}/`),
+        expectedSourceIdentity: 'source-a',
+      }),
+    })
+    const limited = await fetch(`${gateway.url}api/overview`, { headers: { authorization } })
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('1')
+    expect(await limited.json()).toMatchObject({ error: { code: 'LIMIT_EXCEEDED' } })
+    busy = false
+    const foreign = await fetch(`${gateway.url}api/overview`, { headers: { authorization } })
+    expect(foreign.status).toBe(503)
+  })
   it('rejects invalid manifest targets and reports offline without launching anything', async () => {
     const gateway = await setup(1)
     expect((await fetch(gateway.url, { headers: { authorization } })).status).toBe(503)
