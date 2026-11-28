@@ -9,6 +9,19 @@ import { getRuntime } from '../../../lib/server/runtime'
 
 export const dynamic = 'force-dynamic'
 
+/** A directly served Project whose files are on this machine (no SSHFS or File Agent). */
+function centralLocal(
+  projects: Array<{ name: string; host?: string; access?: { kind: string }; storage?: string }>,
+  ref: { host: string; project: string },
+): boolean {
+  const config = projects.find((p) => p.host === ref.host && p.name === ref.project)
+  return (
+    config !== undefined &&
+    (!config.access || config.access.kind === 'filesystem') &&
+    config.storage !== 'sshfs'
+  )
+}
+
 export async function GET(req: NextRequest) {
   let centralMode = false
   try {
@@ -51,7 +64,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(
         {
           projects: [
-            ...[...direct, ...remote].map((project) => ({
+            ...direct.map((project) => ({
+              mode: 'central' as const,
+              ...project,
+              name: project.project,
+              ...(centralLocal(rt.config.projects, project) ? { local: true } : {}),
+            })),
+            ...remote.map((project) => ({
               mode: 'central' as const,
               ...project,
               name: project.project,

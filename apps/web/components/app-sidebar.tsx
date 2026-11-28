@@ -280,7 +280,7 @@ export function AppSidebar() {
               identity={identity}
               name={project.name}
               host={project.mode === 'central' ? hosts.get(project.host) : undefined}
-              hostName={project.mode === 'central' ? project.host : null}
+              hostName={project.mode === 'central' && !project.local ? project.host : null}
               active={active?.identity === identity ? active : null}
               open={isOpen(identity)}
               isSectionOpen={(section) => isOpen(`${identity}#${section}`)}

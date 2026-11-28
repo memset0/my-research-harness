@@ -18,6 +18,8 @@ export type CentralProjectSummary = ProjectRef & {
   name: string
   label?: string
   description?: string
+  /** Its files live on the central node itself, so its host needs no label. */
+  local?: boolean
   root?: never
   exclude?: never
 }

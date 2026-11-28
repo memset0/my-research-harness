@@ -868,6 +868,20 @@ describe('AppSidebar', () => {
     expect(fetchWiki).not.toHaveBeenCalled()
   })
 
+  it('central: a Project local to the central node shows no Host chip', async () => {
+    vi.mocked(fetchHosts).mockResolvedValue({ hosts: [makeHost('central'), makeHost('host-b')] })
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [
+        { ...centralProject('central', 'local-project'), local: true },
+        centralProject('host-b', 'remote-project'),
+      ],
+    })
+    const { container } = setup()
+    const local = await waitFor(() => projectRow(container, 'h:central/p:local-project'))
+    const remote = projectRow(container, 'h:host-b/p:remote-project')
+    expect(local.querySelector('[data-slot="sidebar-project-host"]')).toBeNull()
+    expect(remote.querySelector('[data-slot="sidebar-project-host"]')).toHaveTextContent('host-b')
+  })
   it('central: duplicate Project names retain Host-qualified identities, fetches, and links', async () => {
     currentPathname = '/host-a/shared-project/e/1'
     vi.mocked(fetchHosts).mockResolvedValue({
