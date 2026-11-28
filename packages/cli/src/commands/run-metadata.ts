@@ -125,7 +125,21 @@ export function ticketResource(env: NodeJS.ProcessEnv = process.env): RunResourc
   return gpus.length > 0 ? { ticket, cluster, node, gpus } : { ticket, cluster, node }
 }
 
-/** `existing` plus the current ticket's entry, or null when it is already recorded (or no ticket). */
+/** A Run executes on one cluster: work elsewhere belongs in a new Run. */
+export class RunClusterMismatchError extends Error {
+  constructor(recorded: string, current: string) {
+    super(
+      `this Run executed on cluster ${recorded}; the current ticket is on cluster ${current}. A Run runs on one cluster, so create a new Run for work on ${current}`,
+    )
+    this.name = 'RunClusterMismatchError'
+  }
+}
+
+/**
+ * `existing` plus the current ticket's entry, or null when it is already
+ * recorded (or no ticket). Throws RunClusterMismatchError when the Run
+ * already records another cluster.
+ */
 export function withTicketResource(
   existing: unknown,
   env: NodeJS.ProcessEnv = process.env,
@@ -134,6 +148,8 @@ export function withTicketResource(
   if (!resource) return null
   const list = Array.isArray(existing) ? (existing as RunResource[]) : []
   if (list.some((entry) => entry?.ticket === resource.ticket)) return null
+  const other = list.find((entry) => entry?.cluster && entry.cluster !== resource.cluster)
+  if (other) throw new RunClusterMismatchError(other.cluster, resource.cluster)
   return [...list, resource]
 }
 
@@ -304,7 +320,13 @@ export async function runRunUpdate(
     const patch = metadataPatch(input)
     // Inside a GPU ticket, the Run records the ticket's cluster, node and GPUs once.
     const current = JSON.parse(await fs.readFile(path, 'utf8')) as { resources?: unknown }
-    const resources = withTicketResource(current.resources)
+    let resources: RunResource[] | null
+    try {
+      resources = withTicketResource(current.resources)
+    } catch (error) {
+      if (error instanceof RunClusterMismatchError) emitErrorAndExit('BAD_REQUEST', error.message)
+      throw error
+    }
     if (resources) patch.resources = resources as RunMetadata['resources']
     // Activation is serialized across peers and cannot accidentally create a second selection.
     const activate = patch.active === true || input.activate

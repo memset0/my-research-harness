@@ -27,13 +27,13 @@
 
 *Alternative considered:* a separate client stack for cluster reads. Rejected, because it would duplicate credentials refresh, budgets and metrics.
 
-### One resolver: `runFileLocation(project, resource)`
+### One resolver: `locateRunFile(project, resource)`
 It lives in `@memon/core` and works as follows:
 1. Find the Run directory containing `resource`: the nearest ancestor under the Project's `run_dirs` that has a local `run.json`.
 2. If there is none, or the local path exists, return the local location.
 3. Otherwise read `resources`. If the entries name no cluster, the result is local, and the read ends in `404`. If they name several clusters, the result is a `RUN_CLUSTER_CONFLICT` error, answered as `409`. If they name one cluster, the result is `{cluster, root: <agent root>, path: <agent root>/<resource>}`, or `{cluster, root: null}` when the cluster declares no File Agent.
 
-Callers run cluster operations inside `withProjectFileContext({root: <agent root>, readOnly: true, cachePolicy: 'memory'})`, through a small helper `withRunFileLocation`. Local-first means a pushed `result.csv` or `run.json` is never read from the cluster.
+Callers run cluster operations inside `withProjectFileContext({root: <agent root>, readOnly: true, cachePolicy: 'memory'})`, through a small helper `withClusterCheckout`, which also maps agent failures to the cluster being unavailable. Local-first means a pushed `result.csv` or `run.json` is never read from the cluster.
 
 *Alternative considered:* routing by `resources.at(-1)` without the one-cluster rule. This was replaced by the owner's rule that a Run runs on one cluster.
 
@@ -54,6 +54,7 @@ These are thrown as `BackendProjectServiceError` / `BackendStreamServiceError` c
 - `scanLogDirectory` merges the cluster directory as above.
 - `LineIndex` keys include the root, so local and cluster indexes never collide.
 - `doc-assets`: after the local `realpath` fails with `ENOENT` and the path is inside a Run directory, the route resolves through the cluster and serves the agent handle with the same validators and range code. The etag hashes the logical agent path.
+- The Run page's file tree shows the cluster state beside its heading.
 
 ### Run-directory content types in `doc-assets`
 The route keeps its asset table. For paths inside a Run directory it adds a text extension set served as `text/plain; charset=utf-8`, and `application/octet-stream` for everything else. `.html`/`.js`/`.css` under a Run directory are text. Cache JSON keeps `no-store`, and other Run files use `private, no-cache`. Share checks are unchanged: `document-scope` already maps doc-assets paths and experiment shares cover `logs/<E>/`.
@@ -62,7 +63,7 @@ The route keeps its asset table. For paths inside a Run directory it adds a text
 `withTicketResource(existing, env)` compares `env.MEMON_CLUSTER` with the clusters already in `resources`. On a mismatch it throws a `BAD_REQUEST` CLI error before any write. `run create` cannot conflict.
 
 ### Cluster File Agent status
-`GET /api/clusters` (super-admin) adds per cluster `file_agents: [{project, state, code?}]`. It is computed by `negotiate` on each registered cluster root with a 3 s timeout, cached for 30 s in memory. The Clusters page shows a compact badge per Project. Non-super-admin DTOs omit it.
+`GET /api/clusters` (accounts with cluster access) adds per cluster `file_agents: [{project, state, code?}]`. It contains no endpoint or credential. It is computed by a stat of each registered cluster root, which negotiates the protocol and checks the pin, with a 3 s timeout and a 30 s in-memory cache. The Clusters page shows a compact badge per Project.
 
 ### Operations (machine-local)
 - One agent per cluster on the login node, which sees the shared filesystem holding the checkouts:

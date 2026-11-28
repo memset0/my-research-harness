@@ -40,6 +40,60 @@ function forbiddenKeys(value: unknown, found: string[] = []): string[] {
   return found
 }
 
+describe('FilesystemProjectService cluster Run files', () => {
+  it('merges the Run cluster checkout into the file tree, local copies winning', async () => {
+    const workspace = await fs.mkdtemp(join(tmpdir(), 'memon-run-files-cluster-'))
+    const local = join(workspace, 'local')
+    const remote = join(workspace, 'remote')
+    const run = 'logs/E0001/V0001/r1'
+    try {
+      await fs.mkdir(join(local, run), { recursive: true })
+      await fs.mkdir(join(remote, run, 'ckpt'), { recursive: true })
+      await fs.writeFile(
+        join(local, run, 'run.json'),
+        JSON.stringify({
+          id: 'r1',
+          status: 'FINISHED',
+          resources: [{ ticket: 'tk_a', cluster: 'cluster-a', node: 'n1' }],
+        }),
+      )
+      await fs.writeFile(join(local, run, 'result.csv'), 'path,stat,value\n')
+      await fs.writeFile(join(remote, run, 'result.csv'), 'stale cluster copy\n')
+      await fs.writeFile(join(remote, run, 'train.log'), 'epoch 1\n')
+      await fs.writeFile(join(remote, run, 'ckpt', 'step-1.pt'), 'x')
+      let roots: Record<string, string> = { 'cluster-a': remote }
+      const service = () =>
+        new FilesystemProjectService([project('cluster', local)], {
+          clusterRoot: (_project, cluster) => roots[cluster],
+        })
+      const files = BackendRunFilesResponseSchema.parse(
+        await service().getRunFiles('cluster', run, 3),
+      )
+      expect(files.cluster).toEqual({ name: 'cluster-a', state: 'available' })
+      const children = (files.tree as { children: Array<{ resource: string; size?: number }> })
+        .children
+      expect(children.map((child) => child.resource)).toEqual([
+        'ckpt',
+        'result.csv',
+        'run.json',
+        'train.log',
+      ])
+      expect(children.find((child) => child.resource === 'result.csv')?.size).toBe(16)
+
+      roots = { 'cluster-a': 'memon-file:/unregistered-agent/cluster' }
+      const offline = BackendRunFilesResponseSchema.parse(
+        await service().getRunFiles('cluster', run, 3),
+      )
+      expect(offline.cluster).toEqual({ name: 'cluster-a', state: 'unavailable' })
+      expect(
+        (offline.tree as { children: Array<{ resource: string }> }).children.map((c) => c.resource),
+      ).toEqual(['result.csv', 'run.json'])
+    } finally {
+      await fs.rm(workspace, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('FilesystemProjectService safe reads', () => {
   it('rebuilds each request from the current filesystem instead of a cached payload', async () => {
     const root = await fs.mkdtemp(join(tmpdir(), 'memon-project-compose-'))

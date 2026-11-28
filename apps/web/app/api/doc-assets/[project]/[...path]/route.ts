@@ -15,7 +15,15 @@
 // recompute must be visible on the next read.
 
 import { createHash } from 'node:crypto'
-import { loadDiscussion, projectFs, withProjectFileContext } from '@memon/core'
+import {
+  loadDiscussion,
+  locateRunFile,
+  projectFs,
+  RunClusterError,
+  runDirectoryOf,
+  withClusterCheckout,
+  withProjectFileContext,
+} from '@memon/core'
 
 const { realpath } = projectFs
 
@@ -92,7 +100,7 @@ async function serve(request: NextRequest, context: RouteContext, includeBody: b
   }
 
   const extension = extname(relative).toLowerCase()
-  const contentType =
+  const assetType =
     CONTENT_TYPES[extension] ??
     (relative.startsWith('docs/discussions/')
       ? (
@@ -104,9 +112,8 @@ async function serve(request: NextRequest, context: RouteContext, includeBody: b
           } as Record<string, string>
         )[extension]
       : undefined)
-  if (!contentType) return error(404, 'NOT_FOUND', 'not a document asset type')
   const thumbnail = new URL(request.url).searchParams.get('thumbnail') === '1'
-  if (thumbnail && !contentType.startsWith('video/')) {
+  if (thumbnail && !assetType?.startsWith('video/')) {
     return error(404, 'NOT_FOUND', 'thumbnails exist only for videos')
   }
 
@@ -142,6 +149,12 @@ async function serve(request: NextRequest, context: RouteContext, includeBody: b
         } catch {
           return error(400, 'BAD_REQUEST', 'document asset escapes the project root')
         }
+        // Any file inside a Run directory is addressable; types outside the
+        // asset table are served inert.
+        const contentType =
+          assetType ??
+          ((await runDirectoryOf(project, relative)) ? runFileContentType(extension) : undefined)
+        if (!contentType) return error(404, 'NOT_FOUND', 'not a document asset type')
 
         let absolutePath: string
         try {
@@ -149,9 +162,28 @@ async function serve(request: NextRequest, context: RouteContext, includeBody: b
         } catch (cause) {
           if (['EACCES', 'OUTSIDE_PROJECT'].includes((cause as { code?: string }).code ?? ''))
             return error(400, 'BAD_REQUEST', 'document asset escapes the project root')
-          if (['ENOENT', 'ENOTDIR'].includes((cause as { code?: string }).code ?? ''))
+          if (!['ENOENT', 'ENOTDIR'].includes((cause as { code?: string }).code ?? '')) throw cause
+          // Untracked Run outputs stay on the cluster the Run executed on.
+          const location = await locateRunFile(project, relative)
+          if (location.kind !== 'cluster')
             return error(404, 'NOT_FOUND', 'document asset not found')
-          throw cause
+          const run = location.run
+          return await withClusterCheckout(run, async () => {
+            let clusterPath: string
+            try {
+              clusterPath = await realpath(location.path)
+            } catch (missing) {
+              if (['ENOENT', 'ENOTDIR'].includes((missing as { code?: string }).code ?? ''))
+                return error(404, 'NOT_FOUND', 'document asset not found')
+              throw missing
+            }
+            if (!clusterPath.startsWith(`${resolve(run.root)}${sep}`))
+              return error(400, 'BAD_REQUEST', 'document asset escapes the project root')
+            return serveFile(request, clusterPath, contentType, extension, includeBody, {
+              thumbnail,
+              ffmpeg: runtime.config.media?.ffmpeg ?? 'ffmpeg',
+            })
+          })
         }
         if (!absolutePath.startsWith(`${root}${sep}`)) {
           return error(400, 'BAD_REQUEST', 'document asset escapes the project root')
@@ -174,76 +206,140 @@ async function serve(request: NextRequest, context: RouteContext, includeBody: b
             }
           }
         }
-        const handle = await projectFs.open(absolutePath, 'r')
-        let transferred = false
-        try {
-          const stats = await handle.stat()
-          if (!stats.isFile()) return error(404, 'NOT_FOUND', 'document asset not found')
-
-          if (thumbnail)
-            return await serveThumbnail(
-              request,
-              runtime.config.media?.ffmpeg ?? 'ffmpeg',
-              absolutePath,
-              stats,
-              includeBody,
-              handle,
-            )
-
-          const etag = `W/"${createHash('sha1')
-            .update(
-              `${absolutePath}:${stats.size}:${stats.mtimeMs}:${Reflect.get(handle, 'fileId') ?? stats.ino}`,
-            )
-            .digest('hex')}"`
-          const headers = new Headers({
-            'accept-ranges': 'bytes',
-            // A recomputed cache file must be visible on the next read; images are
-            // content-addressed by their validators like every other bundle asset.
-            'cache-control': extension === '.json' ? 'no-store' : 'private, no-cache',
-            'content-type': contentType,
-            etag,
-            'last-modified': new Date(stats.mtimeMs).toUTCString(),
-            'x-content-type-options': 'nosniff',
-          })
-          if (contentType === 'image/svg+xml') headers.set('content-security-policy', SVG_CSP)
-          if (isNotModified(request, etag, stats.mtimeMs)) {
-            return new NextResponse(null, { status: 304, headers })
-          }
-
-          const range = request.headers.get('range')
-          const selected = range ? parseByteRange(range, stats.size) : null
-          if (range && !selected) {
-            headers.set('content-range', `bytes */${stats.size}`)
-            headers.set('content-length', '0')
-            return new NextResponse(null, { status: 416, headers })
-          }
-          headers.set(
-            'content-length',
-            String(selected ? selected.end - selected.start + 1 : stats.size),
-          )
-          if (selected) {
-            headers.set('content-range', `bytes ${selected.start}-${selected.end}/${stats.size}`)
-          }
-          const body =
-            includeBody && request.method !== 'HEAD'
-              ? (Readable.toWeb(
-                  handle.createReadStream({
-                    ...(selected ? { start: selected.start, end: selected.end } : {}),
-                    highWaterMark: 64 * 1024,
-                  }),
-                ) as ReadableStream)
-              : null
-          transferred = body !== null
-          return new NextResponse(body, { status: selected ? 206 : 200, headers })
-        } finally {
-          if (!transferred) await handle.close()
-        }
+        return serveFile(request, absolutePath, contentType, extension, includeBody, {
+          thumbnail,
+          ffmpeg: runtime.config.media?.ffmpeg ?? 'ffmpeg',
+        })
       },
     )
   } catch (cause) {
+    if (cause instanceof RunClusterError)
+      return NextResponse.json(
+        {
+          error: {
+            code: cause.code === 'RUN_CLUSTER_CONFLICT' ? 'CONFLICT' : cause.code,
+            message: cause.message,
+            ...(cause.cluster ? { cluster: cause.cluster } : {}),
+          },
+        },
+        {
+          status:
+            cause.code === 'SOURCE_UNAVAILABLE'
+              ? 503
+              : cause.code === 'RUN_CLUSTER_CONFLICT'
+                ? 409
+                : 404,
+        },
+      )
     if (['ENOENT', 'ENOTDIR'].includes((cause as { code?: string }).code ?? ''))
       return error(404, 'NOT_FOUND', 'document asset not found')
     return standaloneError(cause)
+  }
+}
+
+/** Text formats a Run writes, shown as plain text; anything else downloads as bytes. */
+const RUN_TEXT_EXTENSIONS = new Set([
+  '.log',
+  '.txt',
+  '.out',
+  '.err',
+  '.csv',
+  '.tsv',
+  '.md',
+  '.markdown',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.jsonl',
+  '.ndjson',
+  '.py',
+  '.sh',
+  '.bash',
+  '.ipynb',
+  '.html',
+  '.htm',
+  '.css',
+  '.js',
+  '.mjs',
+  '.ts',
+  '.xml',
+  '.tex',
+  '.rst',
+  '.diff',
+  '.patch',
+])
+
+/** Never an executable type: HTML and script in a Run directory are text. */
+function runFileContentType(extension: string): string {
+  return RUN_TEXT_EXTENSIONS.has(extension)
+    ? 'text/plain; charset=utf-8'
+    : 'application/octet-stream'
+}
+
+async function serveFile(
+  request: NextRequest,
+  absolutePath: string,
+  contentType: string,
+  extension: string,
+  includeBody: boolean,
+  options: { thumbnail: boolean; ffmpeg: string },
+) {
+  const handle = await projectFs.open(absolutePath, 'r')
+  let transferred = false
+  try {
+    const stats = await handle.stat()
+    if (!stats.isFile()) return error(404, 'NOT_FOUND', 'document asset not found')
+
+    if (options.thumbnail)
+      return await serveThumbnail(request, options.ffmpeg, absolutePath, stats, includeBody, handle)
+
+    const etag = `W/"${createHash('sha1')
+      .update(
+        `${absolutePath}:${stats.size}:${stats.mtimeMs}:${Reflect.get(handle, 'fileId') ?? stats.ino}`,
+      )
+      .digest('hex')}"`
+    const headers = new Headers({
+      'accept-ranges': 'bytes',
+      // A recomputed cache file must be visible on the next read; images are
+      // content-addressed by their validators like every other bundle asset.
+      'cache-control': extension === '.json' ? 'no-store' : 'private, no-cache',
+      'content-type': contentType,
+      etag,
+      'last-modified': new Date(stats.mtimeMs).toUTCString(),
+      'x-content-type-options': 'nosniff',
+    })
+    if (contentType === 'image/svg+xml') headers.set('content-security-policy', SVG_CSP)
+    if (isNotModified(request, etag, stats.mtimeMs)) {
+      return new NextResponse(null, { status: 304, headers })
+    }
+
+    const range = request.headers.get('range')
+    const selected = range ? parseByteRange(range, stats.size) : null
+    if (range && !selected) {
+      headers.set('content-range', `bytes */${stats.size}`)
+      headers.set('content-length', '0')
+      return new NextResponse(null, { status: 416, headers })
+    }
+    headers.set('content-length', String(selected ? selected.end - selected.start + 1 : stats.size))
+    if (selected) {
+      headers.set('content-range', `bytes ${selected.start}-${selected.end}/${stats.size}`)
+    }
+    const body =
+      includeBody && request.method !== 'HEAD'
+        ? (Readable.toWeb(
+            handle.createReadStream({
+              ...(selected ? { start: selected.start, end: selected.end } : {}),
+              highWaterMark: 64 * 1024,
+            }),
+          ) as ReadableStream)
+        : null
+    transferred = body !== null
+    return new NextResponse(body, { status: selected ? 206 : 200, headers })
+  } finally {
+    if (!transferred) await handle.close()
   }
 }
 

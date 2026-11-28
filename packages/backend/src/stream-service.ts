@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Dirent } from 'node:fs'
+import type { Dirent, Stats } from 'node:fs'
 import { PassThrough, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import {
@@ -8,8 +8,14 @@ import {
   BackendLogStreamEventSchema,
   projectFs as fs,
   LineIndex,
+  locateRunFile,
   type ProjectConfig,
   ResourceIdSchema,
+  RunClusterError,
+  type RunClusterOptions,
+  runCluster,
+  runDirectoryOf,
+  withClusterCheckout,
 } from '@memon/core'
 import { basename, dirname, extname, join } from '@memon/file-protocol/paths'
 import { isContained, PathContainmentError, resolveContained } from './containment.js'
@@ -28,12 +34,28 @@ export class BackendStreamServiceError extends Error {
       | 'PROJECT_NOT_FOUND'
       | 'RESOURCE_NOT_FOUND'
       | 'INVALID_RESOURCE'
-      | 'AMBIGUOUS_RESOURCE',
+      | 'AMBIGUOUS_RESOURCE'
+      | 'SOURCE_UNAVAILABLE',
     message: string,
+    /** The GPU cluster holding the resource, when it is a cluster-only Run file. */
+    public readonly cluster?: string,
   ) {
     super(message)
     this.name = 'BackendStreamServiceError'
   }
+}
+
+/** Run `work` where a resolved path is readable: inline, or in its cluster checkout. */
+type Within = <T>(work: () => Promise<T>) => Promise<T>
+const INLINE: Within = (work) => work()
+
+function streamClusterError(error: unknown): unknown {
+  if (!(error instanceof RunClusterError)) return error
+  return new BackendStreamServiceError(
+    error.code === 'RUN_CLUSTER_CONFLICT' ? 'AMBIGUOUS_RESOURCE' : error.code,
+    error.message,
+    error.cluster,
+  )
 }
 
 export interface BackendByteResource {
@@ -79,7 +101,7 @@ export interface BackendStreamService {
   openByteStream(resource: BackendByteResource, range?: ByteRangeInput): Readable
 }
 
-export interface FilesystemStreamServiceOptions {
+export interface FilesystemStreamServiceOptions extends RunClusterOptions {
   logStreamPollMs?: number
 }
 
@@ -91,6 +113,7 @@ export class FilesystemStreamService implements BackendStreamService {
   private readonly projects = new Map<string, ProjectConfig>()
   private readonly indexes = new Map<string, Promise<LineIndex>>()
   private readonly logStreamPollMs: number
+  private readonly clusterOptions: RunClusterOptions
 
   constructor(projects: readonly ProjectConfig[], options: FilesystemStreamServiceOptions = {}) {
     for (const project of projects) {
@@ -102,6 +125,7 @@ export class FilesystemStreamService implements BackendStreamService {
       throw new Error('logStreamPollMs must be an integer between 10 and 60000')
     }
     this.logStreamPollMs = pollMs
+    this.clusterOptions = options.clusterRoot ? { clusterRoot: options.clusterRoot } : {}
   }
 
   async listLogFiles(projectName: string, runResourceInput: string) {
@@ -118,8 +142,12 @@ export class FilesystemStreamService implements BackendStreamService {
     const candidates: Array<{ name: string; resource: string; size: number; mtime: number }> = []
     await this.scanLogDirectory(project, runDirectoryResource, candidates)
     await this.scanLogDirectory(project, join(runDirectoryResource, 'logs'), candidates)
+    const cluster = await this.scanClusterLogs(project, runDirectoryResource, candidates)
     candidates.sort((a, b) => b.mtime - a.mtime || a.resource.localeCompare(b.resource))
-    return BackendLogFilesResponseSchema.parse({ files: candidates })
+    return BackendLogFilesResponseSchema.parse({
+      files: candidates,
+      ...(cluster ? { cluster } : {}),
+    })
   }
 
   async readLogLines(projectName: string, resourceInput: string, input: LogLinesInput = {}) {
@@ -134,16 +162,17 @@ export class FilesystemStreamService implements BackendStreamService {
     ) {
       invalid()
     }
-    let index = await this.indexFor(resolved.realPath)
-    const append = await index.appendDelta()
+    const within = resolved.within
+    let index = await within(() => this.indexFor(resolved.realPath))
+    const append = await within(() => index.appendDelta())
     if (append.rotated) {
       this.indexes.delete(resolved.realPath)
-      index = await this.indexFor(resolved.realPath)
+      index = await within(() => this.indexFor(resolved.realPath))
     }
     const endLine = input.endLine ?? index.totalLines
     return BackendLogLinesResponseSchema.parse({
       totalLines: index.totalLines,
-      lines: await index.range(endLine, count, { maxLineBytes: 1024 * 1024 }),
+      lines: await within(() => index.range(endLine, count, { maxLineBytes: 1024 * 1024 })),
     })
   }
 
@@ -160,7 +189,8 @@ export class FilesystemStreamService implements BackendStreamService {
     const project = this.requireProject(projectName)
     const resource = parseLogResource(resourceInput)
     const resolved = await this.resolveContained(project, resource, 'file')
-    let index = await this.indexFor(resolved.realPath)
+    const within = resolved.within
+    let index = await within(() => this.indexFor(resolved.realPath))
     yield BackendLogStreamEventSchema.parse({
       event: 'ready',
       data: { totalLines: index.totalLines },
@@ -169,10 +199,10 @@ export class FilesystemStreamService implements BackendStreamService {
       try {
         await abortableDelay(this.logStreamPollMs, signal)
         if (signal.aborted) return
-        const append = await index.appendDelta()
+        const append = await within(() => index.appendDelta())
         if (append.rotated) {
           this.indexes.delete(resolved.realPath)
-          index = await this.indexFor(resolved.realPath)
+          index = await within(() => this.indexFor(resolved.realPath))
           yield BackendLogStreamEventSchema.parse({ event: 'rotated', data: {} })
           continue
         }
@@ -184,9 +214,11 @@ export class FilesystemStreamService implements BackendStreamService {
         yield BackendLogStreamEventSchema.parse({
           event: 'append',
           data: {
-            lines: await index.range(index.totalLines, append.added, {
-              maxLineBytes: 1024 * 1024,
-            }),
+            lines: await within(() =>
+              index.range(index.totalLines, append.added, {
+                maxLineBytes: 1024 * 1024,
+              }),
+            ),
           },
         })
       } catch {
@@ -339,10 +371,11 @@ export class FilesystemStreamService implements BackendStreamService {
     project: ProjectConfig,
     directoryResource: string,
     output: Array<{ name: string; resource: string; size: number; mtime: number }>,
+    throwUnavailable = false,
   ): Promise<void> {
     let directory: Awaited<ReturnType<FilesystemStreamService['resolveContained']>>
     try {
-      directory = await this.resolveContained(project, directoryResource, 'directory')
+      directory = await this.resolveContained(project, directoryResource, 'directory', true)
     } catch (error) {
       if (error instanceof BackendStreamServiceError && error.code === 'RESOURCE_NOT_FOUND') return
       throw error
@@ -351,7 +384,12 @@ export class FilesystemStreamService implements BackendStreamService {
     for (const entry of entries) {
       if (!entry.isFile() || !LOG_EXTENSIONS.has(extname(entry.name).toLowerCase())) continue
       const resource = `${directoryResource}/${entry.name}`
-      const resolved = await this.resolveContained(project, resource, 'file').catch(() => null)
+      const resolved = await this.resolveContained(project, resource, 'file', true).catch(
+        (error: unknown) => {
+          if (throwUnavailable && !(error instanceof BackendStreamServiceError)) throw error
+          return null
+        },
+      )
       if (!resolved) continue
       output.push({
         name: basename(resource),
@@ -362,29 +400,108 @@ export class FilesystemStreamService implements BackendStreamService {
     }
   }
 
+  /**
+   * Log files that exist only in the Run's cluster checkout, added after the
+   * local ones (a local file of the same resource wins). Returns the cluster
+   * state for the response, or undefined for a Run without a cluster.
+   */
+  private async scanClusterLogs(
+    project: ProjectConfig,
+    runDirectoryResource: string,
+    output: Array<{ name: string; resource: string; size: number; mtime: number }>,
+  ): Promise<{ name: string; state: 'available' | 'unavailable' | 'unconfigured' } | undefined> {
+    let run: Awaited<ReturnType<typeof runCluster>>
+    try {
+      const directory = await runDirectoryOf(project, runDirectoryResource)
+      run = directory ? await runCluster(project, directory, this.clusterOptions) : undefined
+    } catch {
+      return undefined
+    }
+    if (!run) return undefined
+    if (!run.root) return { name: run.cluster, state: 'unconfigured' }
+    const root = run.root
+    const known = new Set(output.map((file) => file.resource))
+    try {
+      await withClusterCheckout({ cluster: run.cluster, root }, async () => {
+        const clusterProject = { ...project, root }
+        for (const directory of [runDirectoryResource, join(runDirectoryResource, 'logs')]) {
+          const found: typeof output = []
+          await this.scanLogDirectory(clusterProject, directory, found, true)
+          for (const file of found) if (!known.has(file.resource)) output.push(file)
+        }
+      })
+      return { name: run.cluster, state: 'available' }
+    } catch {
+      return { name: run.cluster, state: 'unavailable' }
+    }
+  }
+
   private async resolveContained(
     project: ProjectConfig,
     resource: string,
     kind: 'file' | 'directory',
-  ) {
+    localOnly = false,
+  ): Promise<{
+    resource: ReturnType<typeof parseResource>
+    realPath: string
+    stat: Stats
+    within: Within
+  }> {
     const parsed = parseResource(resource)
     let realPath: string | null
     try {
       realPath = await resolveContained(project.root, parsed, { allowMissing: true })
     } catch (error) {
       if (error instanceof PathContainmentError) invalid()
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new BackendStreamServiceError('RESOURCE_NOT_FOUND', 'Resource not found')
-      }
-      throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      realPath = null
     }
-    if (realPath === null)
+    if (realPath === null) {
+      if (!localOnly) {
+        const clustered = await this.resolveOnCluster(project, parsed, kind)
+        if (clustered) return clustered
+      }
       throw new BackendStreamServiceError('RESOURCE_NOT_FOUND', 'Resource not found')
+    }
     const stat = await fs.stat(realPath)
     if ((kind === 'file' && !stat.isFile()) || (kind === 'directory' && !stat.isDirectory())) {
       throw new BackendStreamServiceError('RESOURCE_NOT_FOUND', 'Resource kind is invalid')
     }
-    return { resource: parsed, realPath, stat }
+    return { resource: parsed, realPath, stat, within: INLINE }
+  }
+
+  /** A Run file absent locally, resolved in the File Agent checkout of the Run's cluster. */
+  private async resolveOnCluster(
+    project: ProjectConfig,
+    parsed: ReturnType<typeof parseResource>,
+    kind: 'file' | 'directory',
+  ) {
+    let location: Awaited<ReturnType<typeof locateRunFile>>
+    try {
+      location = await locateRunFile(project, parsed, this.clusterOptions)
+    } catch (error) {
+      throw streamClusterError(error)
+    }
+    if (location.kind !== 'cluster') return null
+    const run = location.run
+    const within: Within = (work) =>
+      withClusterCheckout(run, work).catch((error: unknown) => {
+        throw streamClusterError(error)
+      })
+    return within(async () => {
+      const realPath = await resolveContained(run.root, parsed, { allowMissing: true }).catch(
+        (error: unknown) => {
+          if (error instanceof PathContainmentError) invalid()
+          throw error
+        },
+      )
+      if (realPath === null)
+        throw new BackendStreamServiceError('RESOURCE_NOT_FOUND', 'Resource not found', run.cluster)
+      const stat = await fs.stat(realPath)
+      if ((kind === 'file' && !stat.isFile()) || (kind === 'directory' && !stat.isDirectory()))
+        throw new BackendStreamServiceError('RESOURCE_NOT_FOUND', 'Resource kind is invalid')
+      return { resource: parsed, realPath, stat, within }
+    })
   }
 }
 

@@ -778,6 +778,14 @@ export interface FileAgentConfig {
   keyFile: string
 }
 
+/** A Project's checkout on one GPU cluster (`gpu_clusters.<cluster>`). */
+export interface GpuClusterCheckout {
+  /** Absolute checkout path on the cluster. */
+  root: string
+  /** Read-only File Agent serving that checkout; central-only, never in DTOs. */
+  fileAgent?: { connection: string; project: string; sourceIdentity: string }
+}
+
 export interface ProjectConfig {
   name: string
   root: string // absolute native path or logical memon-file authority URI
@@ -824,7 +832,7 @@ export interface ProjectConfig {
    * Clusters whose GPU tickets may run this Project (`gpu_clusters`), each
    * with the absolute path of the Project's Git checkout there.
    */
-  gpuClusters?: Readonly<Record<string, { root: string }>>
+  gpuClusters?: Readonly<Record<string, GpuClusterCheckout>>
   /** GitHub repo -> local path mappings for code-preview (optional). */
   github?: GithubRepoMapping[]
 }

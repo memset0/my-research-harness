@@ -30,9 +30,19 @@ export interface ClusterNodeDto {
   gpu_rows: ClusterGpuDto[]
 }
 
+/** Whether central can read a Project's untracked Run files on this cluster. */
+export interface ClusterFileAgentDto {
+  project: string
+  state: 'available' | 'unavailable' | 'unconfigured'
+  /** Failure code when unavailable (`SOURCE_UNAVAILABLE`, `TIMEOUT`, ...). */
+  code?: string
+}
+
 export interface ClusterGroupDto {
   cluster: string
   nodes: ClusterNodeDto[]
+  /** One entry per Project declaring this cluster in `gpu_clusters`. */
+  file_agents?: ClusterFileAgentDto[]
 }
 
 export type ClusterTicketStatus = 'QUEUED' | 'GRANTED' | 'RELEASED' | 'EXPIRED' | 'FAILED'

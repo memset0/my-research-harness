@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { createTempProject, ExitCalled, removeTempDirs, spyExit } from '@memon/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
+import { captureCli } from '../test-support/results-project.js'
 import { runRunCreate, runRunUpdate, ticketResource, withTicketResource } from './run-metadata.js'
 import { runRunRecord } from './run-record.js'
 
@@ -213,6 +213,32 @@ describe('ticket resources', () => {
       { ticket: 'tk_7h3q9m2xw4ra', cluster: 'cluster-a', node: 'node-01', gpus: [0, 1] },
       { ticket: 'tk_0000000000zz', cluster: 'cluster-a', node: 'node-01' },
     ])
+    vi.unstubAllEnvs()
+  })
+
+  it('refuses to record a second cluster on a Run and leaves run.json unchanged', async () => {
+    expect(() =>
+      withTicketResource(withTicketResource(undefined, base), {
+        ...base,
+        MEMON_TICKET: 'tk_0000000000zz',
+        MEMON_CLUSTER: 'cluster-b',
+      }),
+    ).toThrow(/cluster-a.*cluster-b/)
+
+    const project = await projectFixture()
+    const base0 = { projectRoot: project.root, cwd: project.root, format: 'json' as const }
+    for (const [key, value] of Object.entries(base)) vi.stubEnv(key, value)
+    await runRunCreate({ ...base0, experiment: 'E0001', id: 'r1' })
+    const created = JSON.parse(String(vi.mocked(process.stdout.write).mock.calls.at(-1)?.[0]))
+    const before = await fs.readFile(project.path(created.path), 'utf8')
+    vi.stubEnv('MEMON_TICKET', 'tk_0000000000zz')
+    vi.stubEnv('MEMON_CLUSTER', 'cluster-b')
+    const refused = await captureCli(() =>
+      runRunUpdate({ ...base0, target: 'r1', status: 'RUNNING' }),
+    )
+    expect(refused.error?.code).toBe('BAD_REQUEST')
+    expect(refused.error?.message).toContain('cluster-b')
+    expect(await fs.readFile(project.path(created.path), 'utf8')).toBe(before)
     vi.unstubAllEnvs()
   })
 })

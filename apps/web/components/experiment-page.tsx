@@ -709,6 +709,20 @@ function RunBody({
             <h3 className="mb-1 text-xs font-semibold">
               Files in run dir{' '}
               {files.truncated && <span className="text-muted-foreground">(truncated)</span>}
+              {files.cluster && (
+                <span
+                  className="font-normal text-muted-foreground"
+                  data-slot="run-files-cluster"
+                  data-state={files.cluster.state}
+                >
+                  ·{' '}
+                  {files.cluster.state === 'available'
+                    ? `includes files on cluster ${files.cluster.name}`
+                    : files.cluster.state === 'unavailable'
+                      ? `cluster ${files.cluster.name} is unreachable; its files are not listed`
+                      : `files on cluster ${files.cluster.name} are not readable (no File Agent)`}
+                </span>
+              )}
             </h3>
             <FileTree node={files.tree} />
           </section>

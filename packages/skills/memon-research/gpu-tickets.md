@@ -70,6 +70,10 @@ ticket, which cluster, node, GPUs and ticket it used. `memon run create` and
 `gpus` is omitted for a whole-node ticket, meaning every GPU of the node. If you
 create or update a Run outside the ticket, add the entry yourself.
 
+A Run executes on one cluster: every `resources` entry names the same cluster.
+Resuming on another cluster is refused (`BAD_REQUEST`, nothing written); create
+a new Run there instead.
+
 ## What is pushed when the ticket ends
 
 On release or expiry, central commits and pushes, in the cluster checkout, only
@@ -79,5 +83,22 @@ of other tickets. Changed Run directories with no `resources` are reported as
 unrecorded and are not pushed, so record them. `memon ticket show <id>` shows
 the push result under `push`.
 
+## Untracked Run outputs and documents
+
 Untracked Run content (logs, checkpoints, raw outputs) stays on the cluster
-where the Run executed. The Run's `resources` tell where to find it.
+where the Run executed and is never copied. Once the Run's `run.json` is pushed,
+central reads such files from that cluster's File Agent when they are missing
+from its own checkout: the Run page's file tree and logs show them, and Reports
+and Wikis can reference them like any Project file:
+
+- In Markdown, link or embed them with a relative path from the document, e.g.
+  from a Report README
+  `[train log](../../../logs/E0001/V0001/<run>/train.log)`.
+- From HTML Reports or other dynamic documents, fetch
+  `/api/doc-assets/<project>/<project-relative path>` (add `?host=<host>` on a
+  host-qualified site). Byte ranges work; text is served as `text/plain`,
+  other files as bytes, never as executable HTML.
+
+A cluster that is offline answers `503 SOURCE_UNAVAILABLE` naming it; a cluster
+without a File Agent answers `404` naming it. Do not copy raw outputs into the
+repository to work around either; tell the owner instead.

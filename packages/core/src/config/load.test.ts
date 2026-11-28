@@ -61,6 +61,34 @@ describe('project GPU clusters', () => {
       expect(String(error)).toContain('gpu_clusters')
     }
   })
+
+  it('loads a cluster File Agent and rejects an unknown or incomplete one', async () => {
+    const agents =
+      'file_agents:\n  cluster-a-agent: { endpoint: "https://127.0.0.1:1", ca_file: ca.pem, certificate_file: c.pem, key_file: k.pem }\n'
+    const configPath = join(dir, 'config.yml')
+    const write = (agent: string) =>
+      fs.writeFile(
+        configPath,
+        `${agents}projects:\n  - { name: alpha, root: ./alpha, gpu_clusters: { cluster-a: { root: /work/alpha, file_agent: ${agent} } } }\n`,
+      )
+    await write('{ connection: cluster-a-agent, project: alpha, source_identity: alpha-1 }')
+    const cfg = await loadConfig({ cwd: dir })
+    expect(cfg!.projects[0]!.gpuClusters).toEqual({
+      'cluster-a': {
+        root: '/work/alpha',
+        fileAgent: { connection: 'cluster-a-agent', project: 'alpha', sourceIdentity: 'alpha-1' },
+      },
+    })
+    for (const agent of [
+      '{ connection: missing, project: alpha, source_identity: alpha-1 }',
+      '{ connection: cluster-a-agent, project: alpha }',
+    ]) {
+      await write(agent)
+      const error = await loadConfig({ cwd: dir }).catch((err: unknown) => err)
+      expect(error).toBeInstanceOf(ConfigError)
+      expect(String(error)).toMatch(/gpu_clusters|file_agent/)
+    }
+  })
 })
 
 describe('project storage mode', () => {

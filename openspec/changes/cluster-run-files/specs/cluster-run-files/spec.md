@@ -60,7 +60,7 @@ A cluster read that cannot reach its File Agent, or fails its credentials or sou
 - **THEN** it is served as `text/plain`, never as `text/html`
 
 ### Requirement: Clusters show File Agent status
-The cluster dashboard SHALL show, per cluster and declaring Project, one of: no File Agent configured, reachable (protocol checked against the pinned source identity), or unreachable with the error code. The check SHALL be bounded in time and SHALL NOT expose credentials or endpoints to non-super-admin accounts.
+The cluster dashboard SHALL show, per cluster and declaring Project, one of: no File Agent configured, reachable (protocol checked against the pinned source identity), or unreachable with the error code. The check SHALL be bounded in time, and the status SHALL NOT include endpoints or credentials.
 
 #### Scenario: Agent down
 - **WHEN** a cluster's File Agent stops

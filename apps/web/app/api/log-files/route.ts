@@ -6,6 +6,7 @@ import { BackendLogFilesResponseSchema } from '@memon/core'
 import { join } from '@memon/file-protocol/paths'
 import { type NextRequest, NextResponse } from 'next/server'
 import type { LogFilesResponse } from '@/lib/dto/logs'
+import { streamErrorStatus } from '@/lib/server/stream-error-status'
 import { PathSafetyError } from '../../../lib/server/path-safety'
 import { getRuntime } from '../../../lib/server/runtime'
 import { standaloneResource } from '../../../lib/server/standalone-resource'
@@ -35,6 +36,7 @@ async function scopedGET(request: NextRequest) {
         ...file,
         path: join(target.project.root, resource),
       })),
+      ...(payload.cluster ? { cluster: payload.cluster } : {}),
     } satisfies LogFilesResponse)
   } catch (error) {
     if (error instanceof PathSafetyError) {
@@ -45,8 +47,14 @@ async function scopedGET(request: NextRequest) {
     }
     if (error instanceof BackendStreamServiceError) {
       return NextResponse.json(
-        { error: { code: error.code, message: error.message } },
-        { status: error.code === 'INVALID_RESOURCE' ? 400 : 404 },
+        {
+          error: {
+            code: error.code,
+            message: error.message,
+            ...(error.cluster ? { cluster: error.cluster } : {}),
+          },
+        },
+        { status: streamErrorStatus(error.code) },
       )
     }
     return NextResponse.json({ error: { message: 'log discovery failed' } }, { status: 500 })

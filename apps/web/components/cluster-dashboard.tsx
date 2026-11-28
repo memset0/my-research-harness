@@ -18,6 +18,7 @@ import {
 } from '../lib/cluster-timeline'
 import { fetchClusterOverview } from '../lib/clusters-api'
 import type {
+  ClusterFileAgentDto,
   ClusterGpuDto,
   ClusterGroupDto,
   ClusterNodeDto,
@@ -401,6 +402,9 @@ function ClusterSection({
         <span className="font-normal text-muted-foreground">
           · {group.nodes.length} node{group.nodes.length === 1 ? '' : 's'}
         </span>
+        {group.file_agents?.map((agent) => (
+          <FileAgentBadge key={agent.project} agent={agent} />
+        ))}
       </h2>
       {group.nodes.map((node) => (
         <NodeCard
@@ -413,6 +417,43 @@ function ClusterSection({
         />
       ))}
     </section>
+  )
+}
+
+const FILE_AGENT_LABEL = {
+  available: 'files reachable',
+  unavailable: 'files unreachable',
+  unconfigured: 'no File Agent',
+} as const
+
+/** Whether this cluster's untracked Run files of one Project can be read from central. */
+function FileAgentBadge({ agent }: { agent: ClusterFileAgentDto }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant={
+            agent.state === 'available'
+              ? 'outline'
+              : agent.state === 'unavailable'
+                ? 'destructive'
+                : 'secondary'
+          }
+          className={cn(BADGE, 'ml-1.5 align-middle font-normal')}
+          data-slot="cluster-file-agent"
+          data-state={agent.state}
+        >
+          {agent.project}: {FILE_AGENT_LABEL[agent.state]}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>
+        {agent.state === 'available'
+          ? 'Run files that exist only on this cluster open through its File Agent.'
+          : agent.state === 'unavailable'
+            ? `File Agent unreachable${agent.code ? ` (${agent.code})` : ''}: cluster-only Run files cannot be read.`
+            : 'No File Agent is declared for this checkout: cluster-only Run files cannot be read.'}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

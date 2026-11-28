@@ -45,6 +45,7 @@ import {
   ResourceIdSchema,
   RUN_TIMESTAMP_TAIL_REGEX,
   type Run,
+  type RunClusterOptions,
   readExperimentDoc,
   readExperimentManagedDocuments,
   readJournalActivity,
@@ -52,8 +53,10 @@ import {
   readRunDir,
   resultsErrorStatus,
   runArchivedFromRun,
+  runCluster,
   sha1,
   toBackendResultsSummary,
+  withClusterCheckout,
 } from '@memon/core'
 import { basename, dirname, join, relative, resolve, sep } from '@memon/file-protocol/paths'
 import { resolveContained } from './containment.js'
@@ -211,15 +214,17 @@ export class FilesystemProjectService implements BackendProjectReadService {
   private readonly compositions = new Map<string, ProjectCompositionState>()
 
   private readonly policy: ReadPolicy
+  private readonly clusterOptions: RunClusterOptions
 
   /** Generator role recorded in Results summaries this service regenerates. */
   private readonly role: IndexRole
 
   constructor(
     projects: readonly ProjectConfig[],
-    options: { readPolicy?: ReadPolicy; indexRole?: IndexRole } = {},
+    options: { readPolicy?: ReadPolicy; indexRole?: IndexRole } & RunClusterOptions = {},
   ) {
     registerProjectRoots(projects)
+    this.clusterOptions = options.clusterRoot ? { clusterRoot: options.clusterRoot } : {}
     this.policy = options.readPolicy ?? STRICT_READ_POLICY
     this.role = options.indexRole ?? 'standalone'
     for (const project of projects) {
@@ -675,15 +680,18 @@ export class FilesystemProjectService implements BackendProjectReadService {
     const runRoot = await fs.realpath(runPath)
     let truncated = false
     let count = 0
-
-    const walk = async (
-      absoluteDirectory: string,
-      depthLeft: number,
-    ): Promise<{
+    type TreeNode = {
       type: 'dir'
       resource: string
       children: Array<Record<string, unknown>>
-    } | null> => {
+    }
+
+    const walkTree = (runRoot: string) => walk(runRoot, depth)
+    const walk = async (
+      absoluteDirectory: string,
+      depthLeft: number,
+      runRoot: string = absoluteDirectory,
+    ): Promise<TreeNode | null> => {
       if (depthLeft < 0) return null
       const realDirectory = await missingOrThrow(fs.realpath(absoluteDirectory))
       if (
@@ -716,7 +724,7 @@ export class FilesystemProjectService implements BackendProjectReadService {
         }
         if (childStat.isDirectory()) {
           count += 1
-          const nested = await walk(child, depthLeft - 1)
+          const nested = await walk(child, depthLeft - 1, runRoot)
           if (nested) {
             children.push(nested)
           } else {
@@ -728,7 +736,28 @@ export class FilesystemProjectService implements BackendProjectReadService {
       return { type: 'dir', resource: relativeDirectory || '.', children }
     }
 
-    const tree = await walk(runRoot, depth)
+    const tree = (await walkTree(runRoot)) ?? { type: 'dir', resource: '.', children: [] }
+    // Untracked outputs of a Run that executed on a GPU cluster stay there:
+    // merge the cluster checkout's tree in, the local copy winning.
+    let cluster: { name: string; state: 'available' | 'unavailable' | 'unconfigured' } | undefined
+    const runResource = portableProjectResource(project, runRoot)
+    const run = await runCluster(project, runResource, this.clusterOptions).catch(() => undefined)
+    if (run && !run.root) cluster = { name: run.cluster, state: 'unconfigured' }
+    if (run?.root) {
+      const root = run.root
+      try {
+        const remote = await withClusterCheckout({ cluster: run.cluster, root }, async () => {
+          const remoteRoot = await missingOrThrow(fs.realpath(join(root, runResource)))
+          if (!remoteRoot || (remoteRoot !== root && !remoteRoot.startsWith(`${root}/`)))
+            return null
+          return walkTree(remoteRoot)
+        })
+        if (remote) mergeRunTree(tree, remote)
+        cluster = { name: run.cluster, state: 'available' }
+      } catch {
+        cluster = { name: run.cluster, state: 'unavailable' }
+      }
+    }
     return BackendRunFilesResponseSchema.parse({
       project: projectName,
       runId: id,
@@ -736,7 +765,8 @@ export class FilesystemProjectService implements BackendProjectReadService {
       depth,
       truncated,
       entries: count,
-      tree: tree ?? { type: 'dir', resource: '.', children: [] },
+      tree,
+      ...(cluster ? { cluster } : {}),
     })
   }
 
@@ -1226,6 +1256,27 @@ function portableProjectResource(
     throw new BackendProjectServiceError('RESOURCE_NOT_FOUND', 'README is outside Project')
   }
   return parsed.data
+}
+
+/** Add `remote` entries absent from `local` (by resource), recursing into shared directories. */
+function mergeRunTree(
+  local: { children: Array<Record<string, unknown>> },
+  remote: { children: Array<Record<string, unknown>> },
+): void {
+  const byResource = new Map(local.children.map((child) => [child.resource, child]))
+  for (const child of remote.children) {
+    const existing = byResource.get(child.resource)
+    if (!existing) {
+      local.children.push(child)
+      continue
+    }
+    if (existing.type === 'dir' && child.type === 'dir')
+      mergeRunTree(
+        existing as { children: Array<Record<string, unknown>> },
+        child as { children: Array<Record<string, unknown>> },
+      )
+  }
+  local.children.sort((a, b) => String(a.resource).localeCompare(String(b.resource)))
 }
 
 function portableRunResource(

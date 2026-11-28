@@ -239,6 +239,7 @@ export const DIRECT_RUNTIME_SURFACES = {
   'lib/server/gpu-pool/http.ts': { owner: 'central', scope: 'global', purpose: 'shell' },
   'lib/server/gpu-pool/broker.ts': { owner: 'central', scope: 'global', purpose: 'shell' },
   'lib/server/cluster/tasks.ts': { owner: 'central', scope: 'global', purpose: 'shell' },
+  'lib/server/cluster/overview.ts': { owner: 'central', scope: 'global', purpose: 'shell' },
   'app/s/[token]/route.ts': { owner: 'central', scope: 'global', purpose: 'share-landing' },
   'components/runtime-config-bootstrap.tsx': {
     owner: 'composed',

@@ -192,3 +192,89 @@ it('lists native logs beside a JSON execution record without a README', async ()
   const result = await service.listLogFiles('project-a', 'logs/E0001/V0001/trial/run.json')
   expect(result.files.map((file) => file.resource)).toEqual(['logs/E0001/V0001/trial/train.log'])
 })
+
+describe('FilesystemStreamService cluster Run files', () => {
+  const RUN = 'logs/E0001/V0001/r1'
+  let local = ''
+  let remote = ''
+  let clusterRoots: Record<string, string> = {}
+  const clusterService = () =>
+    new FilesystemStreamService(
+      [{ name: 'project-a', root: local, include: [], exclude: [] }] satisfies ProjectConfig[],
+      { logStreamPollMs: 20, clusterRoot: (_project, cluster) => clusterRoots[cluster] },
+    )
+  const record = (cluster: string) =>
+    JSON.stringify({
+      id: 'r1',
+      status: 'RUNNING',
+      resources: [{ ticket: 'tk_a', cluster, node: 'n1' }],
+    })
+
+  beforeEach(async () => {
+    local = join(workspace, 'cluster-local')
+    remote = join(workspace, 'cluster-remote')
+    await fs.mkdir(join(local, RUN), { recursive: true })
+    await fs.mkdir(join(remote, RUN, 'logs'), { recursive: true })
+    await fs.writeFile(join(local, RUN, 'run.json'), record('cluster-a'))
+    await fs.writeFile(join(local, RUN, 'notes.txt'), 'local\n')
+    await fs.writeFile(join(remote, RUN, 'notes.txt'), 'remote copy\n')
+    await fs.writeFile(join(remote, RUN, 'train.log'), 'epoch 1\nepoch 2\n')
+    await fs.writeFile(join(remote, RUN, 'logs', 'worker.err'), 'warn\n')
+    clusterRoots = { 'cluster-a': remote }
+  })
+
+  it('lists cluster-only logs after local ones and reports the cluster', async () => {
+    const files = BackendLogFilesResponseSchema.parse(
+      await clusterService().listLogFiles('project-a', `${RUN}/run.json`),
+    )
+    expect(files.files.map((file) => file.resource).sort()).toEqual([
+      `${RUN}/logs/worker.err`,
+      `${RUN}/notes.txt`,
+      `${RUN}/train.log`,
+    ])
+    expect(files.files.find((file) => file.resource.endsWith('notes.txt'))?.size).toBe(6)
+    expect(files.cluster).toEqual({ name: 'cluster-a', state: 'available' })
+  })
+
+  it('reads and follows a cluster-only log, and keeps tracked files local', async () => {
+    const service = clusterService()
+    const lines = BackendLogLinesResponseSchema.parse(
+      await service.readLogLines('project-a', `${RUN}/train.log`),
+    )
+    expect(lines.lines.map((line) => line.text)).toEqual(['epoch 1', 'epoch 2'])
+    const local = BackendLogLinesResponseSchema.parse(
+      await service.readLogLines('project-a', `${RUN}/notes.txt`),
+    )
+    expect(local.lines.map((line) => line.text)).toEqual(['local'])
+
+    const abort = new AbortController()
+    const events = service.streamLog('project-a', `${RUN}/train.log`, abort.signal)
+    const iterator = events[Symbol.asyncIterator]()
+    expect((await iterator.next()).value).toMatchObject({ event: 'ready', data: { totalLines: 2 } })
+    await fs.appendFile(join(remote, RUN, 'train.log'), 'epoch 3\n')
+    const next = BackendLogStreamEventSchema.parse((await iterator.next()).value)
+    expect(next).toMatchObject({ event: 'append', data: { lines: [{ text: 'epoch 3' }] } })
+    abort.abort()
+    await iterator.return?.()
+  })
+
+  it('names the cluster when it has no File Agent or cannot be reached', async () => {
+    clusterRoots = {}
+    const unconfigured = await clusterService()
+      .readLogLines('project-a', `${RUN}/train.log`)
+      .catch((error: BackendStreamServiceError) => error)
+    expect(unconfigured).toMatchObject({ code: 'RESOURCE_NOT_FOUND', cluster: 'cluster-a' })
+    expect((unconfigured as Error).message).toContain('cluster-a')
+
+    clusterRoots = { 'cluster-a': 'memon-file:/unregistered-agent/project-a' }
+    const offline = await clusterService()
+      .readLogLines('project-a', `${RUN}/train.log`)
+      .catch((error: BackendStreamServiceError) => error)
+    expect(offline).toMatchObject({ code: 'SOURCE_UNAVAILABLE', cluster: 'cluster-a' })
+    const listed = BackendLogFilesResponseSchema.parse(
+      await clusterService().listLogFiles('project-a', `${RUN}/run.json`),
+    )
+    expect(listed.cluster).toEqual({ name: 'cluster-a', state: 'unavailable' })
+    expect(listed.files.map((file) => file.resource)).toEqual([`${RUN}/notes.txt`])
+  })
+})

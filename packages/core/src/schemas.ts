@@ -333,6 +333,18 @@ export const ProjectConfigRawSchema = z
               .string()
               .min(2)
               .refine((value) => value.startsWith('/'), 'root must be an absolute path'),
+            /**
+             * The File Agent serving this checkout read-only, so central can
+             * read untracked Run files where the Run executed.
+             */
+            file_agent: z
+              .object({
+                connection: FileAuthorityIDSchema,
+                project: FileAuthorityIDSchema,
+                source_identity: z.string().min(1).max(256),
+              })
+              .strict()
+              .optional(),
           })
           .strict(),
       )

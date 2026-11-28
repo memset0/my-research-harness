@@ -315,10 +315,28 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<Config | null
       ...(p.gpu_clusters
         ? {
             gpuClusters: Object.fromEntries(
-              Object.entries(p.gpu_clusters).map(([cluster, { root: checkout }]) => [
-                cluster,
-                { root: checkout },
-              ]),
+              Object.entries(p.gpu_clusters).map(([cluster, { root: checkout, file_agent }]) => {
+                if (file_agent && !cfg.file_agents?.[file_agent.connection])
+                  throw new ConfigError(
+                    `gpu_clusters.${cluster}.file_agent connection ${file_agent.connection} is not configured`,
+                    candidate,
+                  )
+                return [
+                  cluster,
+                  {
+                    root: checkout,
+                    ...(file_agent
+                      ? {
+                          fileAgent: {
+                            connection: file_agent.connection,
+                            project: file_agent.project,
+                            sourceIdentity: file_agent.source_identity,
+                          },
+                        }
+                      : {}),
+                  },
+                ]
+              }),
             ),
           }
         : {}),

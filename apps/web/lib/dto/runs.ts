@@ -1,3 +1,4 @@
+import type { RunClusterState } from './logs'
 // Response DTOs: Run listings, Run detail, Run file trees and Run status/archive patches
 // (`/api/runs/**`).
 // Shared by the route handlers that build these bodies and the client
@@ -102,6 +103,8 @@ export interface RunFilesResponse {
   truncated: boolean
   entries: number
   tree: RunFileTreeNode
+  /** Present for a Run that executed on a GPU cluster; cluster-only files are merged in. */
+  cluster?: RunClusterState
   /** Standalone only: the Run directory's absolute path. */
   runPath?: string
 }

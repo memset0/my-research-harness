@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { FileAccessError, type FileAdapter, isFileAccessError } from '@memon/file-protocol'
 import { FileAgentClient } from '@memon/file-protocol/client'
-import { isFileURI, parseFileURI } from '@memon/file-protocol/paths'
+import { fileProjectURI, isFileURI, parseFileURI } from '@memon/file-protocol/paths'
 import { projectSourceGroup } from '../config/source-group.js'
 import { getProjectFileContext } from '../project-file-context.js'
 import type { FileAgentConfig, ProjectConfig } from '../types.js'
@@ -29,6 +29,24 @@ export function configureFileAgentAdapters(
       connection,
       client: null,
     })
+  }
+  // A Project's checkout on a GPU cluster, read only for untracked Run files.
+  for (const project of projects) {
+    for (const [cluster, checkout] of Object.entries(project.gpuClusters ?? {})) {
+      const agent = checkout.fileAgent
+      if (!agent) continue
+      const connection = connections[agent.connection]
+      if (!connection) throw new FileAccessError('BAD_REQUEST')
+      const root = fileProjectURI(agent.connection, agent.project)
+      if (registry.has(root)) continue
+      registry.set(root, {
+        root,
+        group: `cluster:${cluster}`,
+        identity: agent.sourceIdentity,
+        connection,
+        client: null,
+      })
+    }
   }
 }
 

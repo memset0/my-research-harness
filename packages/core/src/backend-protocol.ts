@@ -1563,6 +1563,13 @@ export const BackendRunFileTreeNodeSchema: z.ZodType<BackendRunFileTreeNode> = z
       .strict(),
   ]),
 )
+/** Where a Run's untracked files live when it executed on a GPU cluster. */
+export const BackendRunClusterStateSchema = z
+  .object({
+    name: z.string().min(1).max(64),
+    state: z.enum(['available', 'unavailable', 'unconfigured']),
+  })
+  .strict()
 export const BackendRunFilesResponseSchema = z
   .object({
     project: ProjectNameSchema,
@@ -1572,6 +1579,7 @@ export const BackendRunFilesResponseSchema = z
     truncated: z.boolean(),
     entries: z.number().int().nonnegative().max(200),
     tree: BackendRunFileTreeNodeSchema,
+    cluster: BackendRunClusterStateSchema.optional(),
   })
   .strict()
 
@@ -2211,7 +2219,10 @@ export const BackendLogFileSchema = z
   })
   .strict()
 export const BackendLogFilesResponseSchema = z
-  .object({ files: z.array(BackendLogFileSchema).max(100_000) })
+  .object({
+    files: z.array(BackendLogFileSchema).max(100_000),
+    cluster: BackendRunClusterStateSchema.optional(),
+  })
   .strict()
 export const BackendLogLineSchema = z
   .object({ lineNumber: z.number().int().positive(), text: z.string().max(1024 * 1024) })

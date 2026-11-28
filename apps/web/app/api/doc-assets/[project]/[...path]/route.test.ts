@@ -205,3 +205,98 @@ describe('GET|HEAD document assets', () => {
     }
   })
 })
+
+describe('Run directory files', () => {
+  const RUN = 'logs/E0001/V0001/r1'
+  async function withRunProject(
+    cluster: { fileAgent?: boolean } | null,
+    work: () => Promise<void>,
+  ) {
+    const fixture = await createTempProject({
+      files: {
+        [`${RUN}/run.json`]: JSON.stringify({
+          id: 'r1',
+          status: 'FINISHED',
+          ...(cluster ? { resources: [{ ticket: 'tk_a', cluster: 'cluster-a', node: 'n1' }] } : {}),
+        }),
+        [`${RUN}/train.log`]: 'epoch 1\nepoch 2\n',
+        [`${RUN}/plot.html`]: '<script>alert(1)</script>',
+        [`${RUN}/ckpt.pt`]: 'weights',
+        'notes.log': 'outside any Run\n',
+      },
+    })
+    const previous = await getRuntime()
+    vi.mocked(getRuntime).mockResolvedValue({
+      config: {
+        projects: [
+          {
+            name: 'project-a',
+            root: fixture.root,
+            include: [],
+            exclude: [],
+            ...(cluster
+              ? {
+                  gpuClusters: {
+                    'cluster-a': {
+                      root: '/work/project-a',
+                      ...(cluster.fileAgent
+                        ? {
+                            fileAgent: {
+                              connection: 'unregistered-agent',
+                              project: 'project-a',
+                              sourceIdentity: 'id-1',
+                            },
+                          }
+                        : {}),
+                    },
+                  },
+                }
+              : {}),
+          },
+        ],
+      },
+    } as never)
+    try {
+      await work()
+    } finally {
+      vi.mocked(getRuntime).mockResolvedValue(previous)
+      await fixture.cleanup()
+    }
+  }
+
+  it('serves Run text as plain text with ranges, other files as bytes, never HTML', async () => {
+    await withRunProject(null, async () => {
+      const log = await get(`${RUN}/train.log`)
+      expect(log.status).toBe(200)
+      expect(log.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+      expect(log.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(await log.text()).toBe('epoch 1\nepoch 2\n')
+      const ranged = await get(`${RUN}/train.log`, 'project-a', { range: 'bytes=0-6' })
+      expect(ranged.status).toBe(206)
+      expect(await ranged.text()).toBe('epoch 1')
+      const html = await get(`${RUN}/plot.html`)
+      expect(html.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+      const binary = await get(`${RUN}/ckpt.pt`)
+      expect(binary.headers.get('content-type')).toBe('application/octet-stream')
+      // Outside a Run directory the asset table still decides.
+      expect((await get('notes.log')).status).toBe(404)
+    })
+  })
+
+  it('answers 503 naming an unreachable cluster, 404 naming one without a File Agent', async () => {
+    await withRunProject({ fileAgent: true }, async () => {
+      const offline = await get(`${RUN}/missing-on-central.log`)
+      expect(offline.status).toBe(503)
+      expect(await offline.json()).toMatchObject({
+        error: { code: 'SOURCE_UNAVAILABLE', cluster: 'cluster-a' },
+      })
+      // Tracked files are always read locally.
+      expect((await get(`${RUN}/train.log`)).status).toBe(200)
+    })
+    await withRunProject({}, async () => {
+      const missing = await get(`${RUN}/missing-on-central.log`)
+      expect(missing.status).toBe(404)
+      expect((await missing.json()).error.message).toContain('cluster-a')
+    })
+  })
+})

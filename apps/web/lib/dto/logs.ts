@@ -10,8 +10,16 @@ export interface LogFileEntry {
   mtime: number
 }
 
+/** Where a Run's untracked files live when it executed on a GPU cluster. */
+export interface RunClusterState {
+  name: string
+  state: 'available' | 'unavailable' | 'unconfigured'
+}
+
 export interface LogFilesResponse {
   files: LogFileEntry[]
+  /** Present for a Run that executed on a GPU cluster. */
+  cluster?: RunClusterState
 }
 
 export interface LogLinesResponse {

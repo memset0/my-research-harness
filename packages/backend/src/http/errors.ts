@@ -48,8 +48,10 @@ export const httpError = (
  * not resolve is 404 (`NOT_REFRESHED` when the source has it but the published
  * catalog does not), and one that resolves to several resources is 409.
  */
-function resourceError(code: string, noun: string): HttpError {
+function resourceError(code: string, noun: string, message?: string): HttpError {
   switch (code) {
+    case 'SOURCE_UNAVAILABLE':
+      return httpError(503, 'FILE_SOURCE_UNAVAILABLE', message ?? 'File source unavailable', true)
     case 'INVALID_RESOURCE':
       return httpError(400, 'BAD_REQUEST', `Backend ${noun} resource is invalid`)
     case 'AMBIGUOUS_RESOURCE':
@@ -206,7 +208,7 @@ const MAPPERS: readonly Mapper<never>[] = [
       ? httpError(501, 'EXECUTION_UNAVAILABLE', 'No execution provider is configured')
       : resourceError(error.code, 'Git'),
   ),
-  mapper(BackendStreamServiceError, (error) => resourceError(error.code, 'stream')),
+  mapper(BackendStreamServiceError, (error) => resourceError(error.code, 'stream', error.message)),
   mapper(BackendStreamDeadlineError, () =>
     httpError(504, 'UNAVAILABLE', 'Backend stream control deadline exceeded', true),
   ),
