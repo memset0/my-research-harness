@@ -134,6 +134,10 @@ function isLogout(req: NextRequest): boolean {
   return req.method === 'POST' && req.nextUrl.pathname === '/api/auth/logout'
 }
 
+function isHomePage(req: NextRequest, pathname: string): boolean {
+  return pathname === '/' && (req.method === 'GET' || req.method === 'HEAD')
+}
+
 /** The caller's own API tokens: the handler scopes every request to the account. */
 function isOwnTokens(req: NextRequest): boolean {
   const path = req.nextUrl.pathname
@@ -300,6 +304,9 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
     // An account holding the path's capability (checked above); handlers scope it further.
   } else if (identity.role === 'viewer' && identity.account && isLogout(req)) {
     // Every signed-in account may end its own session.
+  } else if (identity.role === 'viewer' && isHomePage(req, pathname)) {
+    // The home page addresses no Project: it redirects to the first Project
+    // in the viewer's reach, or says there is none.
   } else if (
     identity.role === 'viewer' &&
     identity.account &&

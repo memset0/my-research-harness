@@ -136,6 +136,13 @@ describe('account levels in middleware', () => {
     expect((await call(null, '/api/ui-preferences?key=k')).status).toBe(401)
   })
 
+  it('opens the home page to every account, where it picks the first Project in reach', async () => {
+    for (const uid of [1, 2, 3, 4])
+      expect(passes(await call(uid, '/', 'GET', { accept: 'text/html' }))).toBe(true)
+    expect(passes(await call(null, '/', 'GET', { accept: 'text/html' }))).toBe(false)
+    expect((await call(2, '/', 'POST')).status).toBe(403)
+  })
+
   it('lets users and guests sign out', async () => {
     for (const uid of [3, 4]) expect(passes(await call(uid, '/api/auth/logout', 'POST'))).toBe(true)
     expect((await call(null, '/api/auth/logout', 'POST')).status).toBe(401)
