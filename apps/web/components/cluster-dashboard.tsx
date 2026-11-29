@@ -16,7 +16,7 @@ import {
   horizonFor,
   positionPct,
 } from '../lib/cluster-timeline'
-import { fetchClusterOverview } from '../lib/clusters-api'
+import { fetchClusterOverview, fetchTicketHistory } from '../lib/clusters-api'
 import type {
   ClusterFileAgentDto,
   ClusterGpuDto,
@@ -35,6 +35,7 @@ import { Card } from './ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './ui/empty'
 import { Progress } from './ui/progress'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { Skeleton } from './ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
@@ -618,25 +619,121 @@ function TicketTable({ tasks, nowMs }: { tasks: ClusterTaskDto[]; nowMs: number 
   )
 }
 
+const HISTORY_PAGE = 50
+const ALL = '__all__'
+
+function FilterSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: string
+  options: string[]
+  onChange: (value: string) => void
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger size="sm" className="w-44" aria-label={`Filter by ${label}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL}>All {label}s</SelectItem>
+        {options.map((option) => (
+          <SelectItem key={option} value={option}>
+            {option}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+const distinct = (values: Array<string | null>) =>
+  [...new Set(values.filter((value): value is string => Boolean(value)))].sort()
+
+/** Every ended ticket, loaded on first open; filtered by Project and node, paged in the browser. */
+function TicketHistory({ nowMs }: { nowMs: number }) {
+  const [project, setProject] = useState(ALL)
+  const [node, setNode] = useState(ALL)
+  const [limit, setLimit] = useState(HISTORY_PAGE)
+  const { data, error, isPending } = useQuery({
+    queryKey: queryKeys.clusterTicketHistory(),
+    queryFn: fetchTicketHistory,
+  })
+  if (isPending) return <Skeleton className="h-16 w-full" />
+  if (error)
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>{(error as Error).message}</AlertDescription>
+      </Alert>
+    )
+  const items = data.items
+  const shown = items.filter(
+    (task) => (project === ALL || task.project === project) && (node === ALL || task.node === node),
+  )
+  const filter = (set: (value: string) => void) => (value: string) => {
+    set(value)
+    setLimit(HISTORY_PAGE)
+  }
+  return (
+    <div className="flex flex-col gap-1.5" data-slot="ticket-history">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <FilterSelect
+          label="project"
+          value={project}
+          options={distinct(items.map((task) => task.project))}
+          onChange={filter(setProject)}
+        />
+        <FilterSelect
+          label="node"
+          value={node}
+          options={distinct(items.map((task) => task.node))}
+          onChange={filter(setNode)}
+        />
+        <span className="text-xs text-muted-foreground" data-slot="ticket-history-count">
+          {shown.length === items.length
+            ? `${items.length} ended`
+            : `${shown.length} of ${items.length} ended`}
+        </span>
+      </div>
+      <Card size="sm" className="gap-0 py-0">
+        {shown.length > 0 ? (
+          <TicketTable tasks={shown.slice(0, limit)} nowMs={nowMs} />
+        ) : (
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">No ended tickets match.</p>
+        )}
+      </Card>
+      {shown.length > limit && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 self-start px-1 text-xs"
+          onClick={() => setLimit((previous) => previous + HISTORY_PAGE)}
+        >
+          Show more · {shown.length - limit} left
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function TasksPanel({ data }: { data: ClusterOverviewDto }) {
   const [endedOpen, setEndedOpen] = useState(false)
   const mine = data.tasks.items.filter((task) => !task.redacted)
   const open = mine.filter((task) => task.state !== 'ENDED')
-  const ended = mine.filter((task) => task.state === 'ENDED')
+  const recentEnded = mine.filter((task) => task.state === 'ENDED').length
   const nowMs = Date.parse(data.now)
-  if (!data.tasks.available || mine.length === 0)
+  if (!data.tasks.available)
     return (
       <Empty data-slot="tasks-unavailable" className="border p-6">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <ListTodo />
           </EmptyMedia>
-          <EmptyTitle>{data.tasks.available ? 'No tickets' : 'No ticket source'}</EmptyTitle>
-          <EmptyDescription>
-            {data.tasks.available
-              ? 'Nothing is running or queued. Request GPUs with memon ticket request.'
-              : 'GPU tickets are not available on this server.'}
-          </EmptyDescription>
+          <EmptyTitle>No ticket source</EmptyTitle>
+          <EmptyDescription>GPU tickets are not available on this server.</EmptyDescription>
         </EmptyHeader>
       </Empty>
     )
@@ -646,31 +743,25 @@ function TasksPanel({ data }: { data: ClusterOverviewDto }) {
         {open.length > 0 ? (
           <TicketTable tasks={open} nowMs={nowMs} />
         ) : (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">Nothing running or queued.</p>
+          <p className="px-2 py-1.5 text-xs text-muted-foreground" data-slot="tickets-idle">
+            Nothing running or queued. Request GPUs with memon ticket request.
+          </p>
         )}
       </Card>
-      {ended.length > 0 && (
-        <Collapsible open={endedOpen} onOpenChange={setEndedOpen}>
-          <CollapsibleTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 gap-0.5 px-1 text-xs"
-              data-slot="ended-toggle"
-            >
-              <ChevronRight
-                className={cn('size-3 transition-transform', endedOpen && 'rotate-90')}
-              />
-              Ended in the last 24 h · {ended.length}
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <Card size="sm" className="gap-0 py-0">
-              <TicketTable tasks={ended} nowMs={nowMs} />
-            </Card>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+      <Collapsible open={endedOpen} onOpenChange={setEndedOpen}>
+        <CollapsibleTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 gap-0.5 px-1 text-xs"
+            data-slot="ended-toggle"
+          >
+            <ChevronRight className={cn('size-3 transition-transform', endedOpen && 'rotate-90')} />
+            Ended · {recentEnded} in the last 24 h
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent>{endedOpen && <TicketHistory nowMs={nowMs} />}</CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }

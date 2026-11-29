@@ -31,6 +31,7 @@ describe('queryKeys', () => {
         "adminShares",
         "allRuns",
         "apiTokens",
+        "clusterTicketHistory",
         "clusters",
         "codePreview",
         "codeReview",
@@ -100,6 +101,15 @@ describe('queryKeys', () => {
     expect(queryKeys.slurmStatus()).toMatchInlineSnapshot(`
       [
         "slurm-status",
+      ]
+    `)
+  })
+
+  it('clusterTicketHistory', () => {
+    expect(queryKeys.clusterTicketHistory()).toMatchInlineSnapshot(`
+      [
+        "clusters",
+        "ticket-history",
       ]
     `)
   })

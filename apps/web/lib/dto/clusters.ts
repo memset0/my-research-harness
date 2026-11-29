@@ -89,3 +89,8 @@ export interface ClusterOverviewDto {
   clusters: ClusterGroupDto[]
   tasks: { available: boolean; items: ClusterTaskDto[] }
 }
+
+/** `GET /api/clusters/ticket-history`: every ended ticket the viewer may see, newest first. */
+export interface ClusterTicketHistoryDto {
+  items: ClusterTaskDto[]
+}

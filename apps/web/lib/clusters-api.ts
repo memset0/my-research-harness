@@ -1,4 +1,4 @@
-import type { ClusterOverviewDto } from './dto/clusters'
+import type { ClusterOverviewDto, ClusterTicketHistoryDto } from './dto/clusters'
 
 export class ClustersApiError extends Error {
   constructor(
@@ -10,19 +10,28 @@ export class ClustersApiError extends Error {
   }
 }
 
-export async function fetchClusterOverview(refresh = false): Promise<ClusterOverviewDto> {
-  const response = await fetch(refresh ? '/api/clusters?refresh=1' : '/api/clusters', {
-    cache: 'no-store',
-  })
+async function getJson<T>(url: string, unavailable: string): Promise<T> {
+  const response = await fetch(url, { cache: 'no-store' })
   const body = (await response.json().catch(() => null)) as
-    | (ClusterOverviewDto & { error?: { code?: string; message?: string } })
+    | (T & { error?: { code?: string; message?: string } })
     | null
   if (!response.ok || !body || body.error) {
     throw new ClustersApiError(
       response.status,
       body?.error?.code ?? `HTTP_${response.status}`,
-      body?.error?.message ?? 'cluster overview is unavailable',
+      body?.error?.message ?? unavailable,
     )
   }
   return body
+}
+
+export function fetchClusterOverview(refresh = false): Promise<ClusterOverviewDto> {
+  return getJson(
+    refresh ? '/api/clusters?refresh=1' : '/api/clusters',
+    'cluster overview is unavailable',
+  )
+}
+
+export function fetchTicketHistory(): Promise<ClusterTicketHistoryDto> {
+  return getJson('/api/clusters/ticket-history', 'ticket history is unavailable')
 }

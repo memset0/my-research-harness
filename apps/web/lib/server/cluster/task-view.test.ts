@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { HerdrTerminal } from '@/lib/server/gpu-pool/herdr'
 import { ticketOfTerminal } from '@/lib/server/gpu-pool/herdr'
 import type { Ticket } from '@/lib/server/gpu-pool/types'
-import { mapTasks, RECENT_MS, visibilityFor } from './task-view'
+import { mapTasks, mapTicketHistory, RECENT_MS, visibilityFor } from './task-view'
 
 const NOW = Date.parse('2026-12-01T12:00:00Z')
 
@@ -107,6 +107,32 @@ describe('mapTasks', () => {
       gpus: [0, 1],
     })
     expect(JSON.stringify(items)).not.toMatch(/project-b|secret/)
+  })
+})
+
+describe('mapTicketHistory', () => {
+  it('lists every ended ticket the viewer may see, newest first, whenever it ended', () => {
+    const items = mapTicketHistory(
+      [
+        ticket('T0001'),
+        ticket('T0002', { status: 'QUEUED', node: null, grantedGpus: [], grantedAt: null }),
+        ticket('T0003', { status: 'RELEASED', endedAt: '2026-11-20T10:00:00Z' }),
+        ticket('T0004', { status: 'EXPIRED', endedAt: '2026-12-01T10:00:00Z' }),
+        ticket('T0005', {
+          project: 'project-b',
+          status: 'RELEASED',
+          endedAt: '2026-12-01T11:00:00Z',
+        }),
+      ],
+      terminals,
+      visibilityFor([{ host: 'central', project: 'project-a' }]),
+    )
+    expect(items.map((item) => [item.id, item.state, item.status, item.redacted])).toEqual([
+      ['T0004', 'ENDED', 'EXPIRED', false],
+      ['T0003', 'ENDED', 'RELEASED', false],
+    ])
+    expect(items[1]).toMatchObject({ project: 'project-a', ended_at: '2026-11-20T10:00:00Z' })
+    expect(JSON.stringify(items)).not.toContain('project-b')
   })
 })
 

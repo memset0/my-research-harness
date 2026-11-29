@@ -43,6 +43,7 @@ export const queryKeys = {
   adminShares: () => ['admin-shares'] as const,
   apiTokens: () => ['api-tokens'] as const,
   clusters: () => ['clusters'] as const,
+  clusterTicketHistory: () => ['clusters', 'ticket-history'] as const,
 
   // Runs. `project` is optional where the caller may act outside a Project
   // scope; the key then omits the Project segment.
