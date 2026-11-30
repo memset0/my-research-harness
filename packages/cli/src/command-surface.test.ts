@@ -17,7 +17,11 @@ function leaves(program: Command, prefix = ''): string[] {
   return program.commands
     .flatMap((command) => {
       const path = `${prefix}${command.name()}`
-      return command.commands.length ? leaves(command, `${path} `) : [path]
+      // A group with its own action (`memon news`) is a leaf as well.
+      const runsItself = (command as unknown as { _actionHandler?: unknown })._actionHandler
+      return command.commands.length
+        ? [...(runsItself ? [path] : []), ...leaves(command, `${path} `)]
+        : [path]
     })
     .sort()
 }
@@ -61,6 +65,10 @@ it('keeps the complete command surface in one memon tree without duplicate group
     'ticket sync',
     'ticket kill',
     'ticket attach',
+    'news',
+    'news post',
+    'news edit',
+    'news delete',
     'update',
     'wiki create',
     'wiki move',

@@ -45,8 +45,10 @@ beforeEach(() => {
       sessionSecret: SECRET,
       accounts: {
         byId: async (id: number) => ACCOUNTS.find((a) => a.id === id) ?? null,
-        byToken: async (value: string) =>
-          value === 'mtk_ada' ? (ACCOUNTS.find((a) => a.id === 2) ?? null) : null,
+        byToken: async (value: string) => {
+          const ada = ACCOUNTS.find((a) => a.id === 2)
+          return value === 'mtk_ada' && ada ? { ...ada, tokenKey: '7.1700000000000' } : null
+        },
       },
     },
     config: { projects: [] },
@@ -143,6 +145,23 @@ describe('account levels in middleware', () => {
     expect((await call(2, '/', 'POST')).status).toBe(403)
   })
 
+  it('opens cluster announcements to admins only', async () => {
+    for (const uid of [1, 2]) {
+      expect(passes(await call(uid, '/api/announcements/unread'))).toBe(true)
+      expect(passes(await call(uid, '/api/announcements/seen', 'POST'))).toBe(true)
+      expect(passes(await call(uid, '/manage/announcements', 'GET', { accept: 'text/html' }))).toBe(
+        true,
+      )
+    }
+    for (const uid of [3, 4]) {
+      expect((await call(uid, '/api/announcements')).status).toBe(403)
+      expect(
+        (await call(uid, '/manage/announcements', 'GET', { accept: 'text/html' })).status,
+      ).toBe(403)
+    }
+    expect((await call(null, '/api/announcements')).status).toBe(401)
+  })
+
   it('lets users and guests sign out', async () => {
     for (const uid of [3, 4]) expect(passes(await call(uid, '/api/auth/logout', 'POST'))).toBe(true)
     expect((await call(null, '/api/auth/logout', 'POST')).status).toBe(401)
@@ -180,10 +199,12 @@ describe('API tokens in middleware', () => {
   it('serves a valid token as its account and refuses a bad one with 401, even with a cookie', async () => {
     const good = await call(null, '/api/clusters', 'GET', { authorization: 'Bearer mtk_ada' })
     expect(passes(good)).toBe(true)
-    expect(
-      parseAccountHeader(good.headers.get(`x-middleware-request-${ACCOUNT_HEADER}`)),
-    ).toMatchObject({
+    // The token's key rides along so announcement cursors are kept per token.
+    expect(parseAccountHeader(good.headers.get(`x-middleware-request-${ACCOUNT_HEADER}`))).toEqual({
+      id: 2,
       username: 'ada',
+      level: 'admin',
+      tokenKey: '7.1700000000000',
     })
     expect(
       (await call(null, '/api/admin/accounts', 'GET', { authorization: 'Bearer mtk_ada' })).status,

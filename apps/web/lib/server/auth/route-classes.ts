@@ -324,6 +324,15 @@ const RULES: Rule[] = [
     projectFor: projectGlobal(),
   },
 
+  // Cluster announcements: gated by `access_clusters` on the path; writes also
+  // need `post_announcements` in the handler. Project-independent.
+  {
+    match: ((_m: string, p: string) =>
+      p === '/api/announcements' || p.startsWith('/api/announcements/')) as Rule['match'],
+    class: 'mutating',
+    projectFor: projectGlobal(),
+  },
+
   // ===== owner-only management (project shares CRUD — even GET) =====
   // Listed BEFORE the generic read rule so the GET doesn't fall through.
   {

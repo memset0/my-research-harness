@@ -11,6 +11,20 @@ API tokens), then run `memon login <central-url>` and paste it. On central itsel
 the stored owner credentials also work. A token acts as its account: a ticket
 belongs to the account that requested it, and only that account can use it.
 
+## Check announcements first
+
+```bash
+memon news            # what is new since this credential last looked; marks it seen
+memon news --peek     # the same, without marking it seen
+memon news --all --limit 10
+```
+
+The super admin announces cluster maintenance, incidents and releases there,
+such as a restarted node core or a changed sync behavior. Run `memon news` before
+ticket work and at the start of a session. If an announcement explains a failure
+you hit (a dropped line, a held sync), act on it before retrying. Each token keeps
+its own place, and a new login starts at the present.
+
 ## Request and wait
 
 ```bash

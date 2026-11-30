@@ -44,6 +44,11 @@ export const queryKeys = {
   apiTokens: () => ['api-tokens'] as const,
   clusters: () => ['clusters'] as const,
   clusterTicketHistory: () => ['clusters', 'ticket-history'] as const,
+  /** Cluster announcements, newest first; the prefix also covers the unread views. */
+  announcements: () => ['announcements'] as const,
+  /** The signed-in reader's unread announcements (`seen_through` and the list). */
+  announcementsUnread: () => ['announcements', 'unread'] as const,
+  announcementsUnreadCount: () => ['announcements', 'unread', 'count'] as const,
 
   // Runs. `project` is optional where the caller may act outside a Project
   // scope; the key then omits the Project segment.

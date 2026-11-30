@@ -212,7 +212,11 @@ describe('account store', () => {
     expect(token).toMatchObject({ accountId: ada.id, username: 'ada', name: 'laptop' })
     expect(token.prefix).toBe(value.slice(0, 12))
     expect(JSON.stringify(await store.listTokens())).not.toContain(value)
-    expect((await store.accountForToken(value, now + 1))?.username).toBe('ada')
+    expect(await store.accountForToken(value, now + 1)).toMatchObject({
+      username: 'ada',
+      // Unique per token ever issued, so a reused row id never inherits a cursor.
+      tokenKey: `${token.id}.${now}`,
+    })
     expect((await store.listTokens(ada.id))[0]?.lastUsedAt).toBe(now + 1)
     expect(await store.accountForToken(`${value.slice(0, -1)}x`, now)).toBeNull()
 

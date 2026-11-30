@@ -8,6 +8,8 @@ export type Capability =
   | 'configure_instance'
   | 'access_clusters'
   | 'manage_project_grants'
+  /** Post, edit and delete cluster announcements (reading them needs `access_clusters`). */
+  | 'post_announcements'
   /** Every signed-in account keeps its own UI preferences and opens Settings. */
   | 'edit_own_preferences'
 
@@ -17,6 +19,7 @@ export const CAPABILITIES_BY_LEVEL: Readonly<Record<AccountLevel, readonly Capab
     'configure_instance',
     'access_clusters',
     'manage_project_grants',
+    'post_announcements',
     'edit_own_preferences',
   ],
   // Owner reach on every Project (GPU nodes give no isolation between Projects).
@@ -61,6 +64,8 @@ const PATH_RULES: ReadonlyArray<{
   { match: under('/api/clusters'), any: ['access_clusters'] },
   { match: under('/manage/gpu-pool'), any: ['access_clusters'] },
   { match: under('/api/gpu-pool'), any: ['access_clusters'] },
+  { match: under('/manage/announcements'), any: ['access_clusters'] },
+  { match: under('/api/announcements'), any: ['access_clusters'] },
   { match: under('/manage/preferences'), any: ['edit_own_preferences'] },
   { match: under('/api/ui-preferences'), any: ['edit_own_preferences'] },
   {
@@ -94,6 +99,12 @@ export interface AdminSection {
  */
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { key: 'clusters', label: 'Clusters', href: '/manage/clusters', any: ['access_clusters'] },
+  {
+    key: 'announcements',
+    label: 'Announcements',
+    href: '/manage/announcements',
+    any: ['access_clusters'],
+  },
   {
     key: 'access',
     label: 'Access control',

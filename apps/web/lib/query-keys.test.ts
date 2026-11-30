@@ -30,6 +30,9 @@ describe('queryKeys', () => {
         "adminAccounts",
         "adminShares",
         "allRuns",
+        "announcements",
+        "announcementsUnread",
+        "announcementsUnreadCount",
         "apiTokens",
         "clusterTicketHistory",
         "clusters",
@@ -112,6 +115,18 @@ describe('queryKeys', () => {
         "ticket-history",
       ]
     `)
+  })
+
+  it('announcements', () => {
+    expect([
+      queryKeys.announcements(),
+      queryKeys.announcementsUnread(),
+      queryKeys.announcementsUnreadCount(),
+    ]).toEqual([
+      ['announcements'],
+      ['announcements', 'unread'],
+      ['announcements', 'unread', 'count'],
+    ])
   })
 
   it('clusters', () => {

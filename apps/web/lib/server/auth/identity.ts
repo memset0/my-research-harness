@@ -59,6 +59,8 @@ export interface IdentityAccount {
   id: number
   username: string
   level: AccountLevel
+  /** Set when an API token authenticated the request: `<token id>.<created ms>`, unique per token ever issued. */
+  tokenKey?: string
 }
 
 export interface ResolvedIdentity {
@@ -249,6 +251,7 @@ function accountIdentity(
     id: account.id,
     username: account.username,
     level: account.level,
+    ...(account.tokenKey ? { tokenKey: account.tokenKey } : {}),
   }
   if (isOwnerLevel(account.level)) {
     return {

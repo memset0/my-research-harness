@@ -21,13 +21,14 @@ describe('capability matrix', () => {
       levelCan(level, 'access_clusters'),
       levelCan(level, 'manage_project_grants'),
       levelCan(level, 'edit_own_preferences'),
+      levelCan(level, 'post_announcements'),
       isOwnerLevel(level),
     ])
     expect(table).toEqual([
-      ['super_admin', true, true, true, true, true, true],
-      ['admin', false, false, true, true, true, false],
-      ['user', false, false, false, false, true, false],
-      ['guest', false, false, false, false, true, false],
+      ['super_admin', true, true, true, true, true, true, true],
+      ['admin', false, false, true, true, true, false, false],
+      ['user', false, false, false, false, true, false, false],
+      ['guest', false, false, false, false, true, false, false],
     ])
     expect(levelCan(null, 'access_clusters')).toBe(false)
   })
@@ -46,6 +47,8 @@ describe('path gating', () => {
     ['/manage/clusters', ['access_clusters']],
     ['/api/clusters', ['access_clusters']],
     ['/api/gpu-pool/tickets', ['access_clusters']],
+    ['/manage/announcements', ['access_clusters']],
+    ['/api/announcements/unread', ['access_clusters']],
     ['/manage/projects', ['manage_project_grants']],
     ['/api/project-access', ['manage_project_grants']],
     ['/api/shares/shr_abc', ['manage_project_grants']],
@@ -86,12 +89,14 @@ describe('path gating', () => {
   it('builds the navbar per level', () => {
     expect(adminSectionsFor('super_admin').map((s) => s.label)).toEqual([
       'Clusters',
+      'Announcements',
       'Access control',
       'Traffic control',
       'Preferences',
     ])
     expect(adminSectionsFor('admin').map((s) => s.key)).toEqual([
       'clusters',
+      'announcements',
       'access',
       'preferences',
     ])

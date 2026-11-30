@@ -35,13 +35,15 @@ export interface RequestIdentity {
 }
 
 const ROLE_HEADER = 'x-memon-role'
-/** base64url JSON `{id, username, level}` of the signed-in account, or empty. */
+/** base64url JSON `{id, username, level, tokenKey?}` of the signed-in account, or empty. */
 export const ACCOUNT_HEADER = 'x-memon-account'
 
 export interface RequestAccount {
   id: number
   username: string
   level: AccountLevel
+  /** The API token that authenticated the request (`<token id>.<created ms>`), if any. */
+  tokenKey?: string
 }
 
 const AccountSchema = z
@@ -49,6 +51,10 @@ const AccountSchema = z
     id: z.number().int().positive(),
     username: z.string().min(1).max(64),
     level: z.enum(['super_admin', 'admin', 'user', 'guest']),
+    tokenKey: z
+      .string()
+      .regex(/^[0-9]{1,15}\.[0-9]{1,15}$/)
+      .optional(),
   })
   .strict()
 

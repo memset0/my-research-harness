@@ -400,24 +400,29 @@ export class AccountStore {
    * The enabled account a token value authenticates, or null for an unknown,
    * expired or malformed value. Records the use at most once a minute.
    */
-  async accountForToken(value: string, now = Date.now()): Promise<Account | null> {
+  async accountForToken(
+    value: string,
+    now = Date.now(),
+  ): Promise<(Account & { tokenKey: string }) | null> {
     await this.ready
     if (!API_TOKEN_PATTERN.test(value)) return null
     const rows = await this.all<{
       id: number
       account_id: number
+      created_at: number
       expires_at: number | null
       last_used_at: number | null
-    }>(`SELECT id, account_id, expires_at, last_used_at FROM api_tokens WHERE hash = ?`, [
-      tokenHash(value),
-    ])
+    }>(
+      `SELECT id, account_id, created_at, expires_at, last_used_at FROM api_tokens WHERE hash = ?`,
+      [tokenHash(value)],
+    )
     const row = rows[0]
     if (!row || (row.expires_at !== null && row.expires_at <= now)) return null
     const account = await this.byId(row.account_id)
     if (!account || account.disabled) return null
     if (row.last_used_at === null || now - row.last_used_at >= TOKEN_TOUCH_INTERVAL_MS)
       await this.run(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, [now, row.id])
-    return account
+    return { ...account, tokenKey: `${row.id}.${row.created_at}` }
   }
 
   private async tokens(filter: { id?: number; accountId?: number }): Promise<ApiToken[]> {
@@ -643,9 +648,9 @@ export function createAccountLookup(
   projects: () => Array<{ host: string; project: string }>,
 ): {
   byId(id: number): Promise<LookedUp | null>
-  byToken(value: string): Promise<LookedUp | null>
+  byToken(value: string): Promise<(LookedUp & { tokenKey?: string }) | null>
 } {
-  const withReach = (account: Account | null): LookedUp | null =>
+  const withReach = <A extends Account>(account: A | null): (A & LookedUp) | null =>
     account && account.level === 'admin' ? { ...account, adminProjects: projects() } : account
   return {
     byId: async (id) =>

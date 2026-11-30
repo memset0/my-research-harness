@@ -10,6 +10,7 @@ import {
   FlaskConical,
   GitPullRequest,
   Loader2,
+  Megaphone,
   MessagesSquare,
   NotebookPen,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ export {
   sidebarProjectIdentity,
 } from '../lib/sidebar-project-preferences'
 
+import { fetchUnreadAnnouncementCount } from '../lib/announcements-api'
 import { experimentGroup, shortExperimentId } from '../lib/experiment-navigation'
 import {
   artifactNumber,
@@ -65,6 +67,7 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
 } from './ui/sidebar'
@@ -166,6 +169,11 @@ function activeLocation(pathname: string): ActiveLocation | null {
 export function AppSidebar() {
   const { role, account } = useSession()
   const canSeeClusters = account?.capabilities.includes('access_clusters') === true
+  const unreadAnnouncements = useQuery({
+    queryKey: queryKeys.announcementsUnreadCount(),
+    queryFn: fetchUnreadAnnouncementCount,
+    enabled: canSeeClusters,
+  }).data?.unread
   const documentOnly = useIsDocumentOnlyViewer()
   const [diffDialogProject, setDiffDialogProject] = useState<ProjectTarget | null>(null)
   const pathname = usePathname() ?? ''
@@ -286,6 +294,24 @@ export function AppSidebar() {
                   <span>Clusters</span>
                 </Link>
               </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+          {canSeeClusters && (
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild size="sm" isActive={pathname === '/manage/announcements'}>
+                <Link href="/manage/announcements">
+                  <Megaphone className="size-4" />
+                  <span>Announcements</span>
+                </Link>
+              </SidebarMenuButton>
+              {unreadAnnouncements ? (
+                <SidebarMenuBadge
+                  data-slot="announcements-unread"
+                  aria-label={`${unreadAnnouncements} unread announcements`}
+                >
+                  {unreadAnnouncements}
+                </SidebarMenuBadge>
+              ) : null}
             </SidebarMenuItem>
           )}
           <SidebarAccount />
