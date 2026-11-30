@@ -10,6 +10,7 @@ import {
   FlaskConical,
   GitPullRequest,
   Loader2,
+  Megaphone,
   MessagesSquare,
   NotebookPen,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ export {
   sidebarProjectIdentity,
 } from '../lib/sidebar-project-preferences'
 
+import { fetchUnreadAnnouncementCount } from '../lib/announcements-api'
 import { experimentGroup, shortExperimentId } from '../lib/experiment-navigation'
 import {
   artifactNumber,
@@ -65,6 +67,7 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
 } from './ui/sidebar'
@@ -166,6 +169,11 @@ function activeLocation(pathname: string): ActiveLocation | null {
 export function AppSidebar() {
   const { role, account } = useSession()
   const canSeeClusters = account?.capabilities.includes('access_clusters') === true
+  const unreadAnnouncements = useQuery({
+    queryKey: queryKeys.announcementsUnreadCount(),
+    queryFn: fetchUnreadAnnouncementCount,
+    enabled: canSeeClusters,
+  }).data?.unread
   const documentOnly = useIsDocumentOnlyViewer()
   const [diffDialogProject, setDiffDialogProject] = useState<ProjectTarget | null>(null)
   const pathname = usePathname() ?? ''
@@ -286,6 +294,24 @@ export function AppSidebar() {
                   <span>Clusters</span>
                 </Link>
               </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+          {canSeeClusters && (
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild size="sm" isActive={pathname === '/manage/announcements'}>
+                <Link href="/manage/announcements">
+                  <Megaphone className="size-4" />
+                  <span>Announcements</span>
+                </Link>
+              </SidebarMenuButton>
+              {unreadAnnouncements ? (
+                <SidebarMenuBadge
+                  data-slot="announcements-unread"
+                  aria-label={`${unreadAnnouncements} unread announcements`}
+                >
+                  {unreadAnnouncements}
+                </SidebarMenuBadge>
+              ) : null}
             </SidebarMenuItem>
           )}
           <SidebarAccount />
@@ -446,7 +472,7 @@ function ProjectNode({
           <GitStatusPill project={target} variant="compact" className="shrink-0" />
         )}
       </div>
-      <CollapsibleContent>
+      <CollapsibleContent className={TREE_MOTION}>
         {showSections && (
           <SidebarMenu className="gap-px pt-0.5 pb-2 pl-3.5">
             {SECTIONS.map((section) => (
@@ -467,6 +493,10 @@ function ProjectNode({
   )
 }
 
+/** Height animation for the sidebar tree's expanding Projects and sections (tw-animate-css). */
+const TREE_MOTION =
+  'overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up motion-reduce:animate-none'
+
 function SectionNode({
   project,
   section,
@@ -486,63 +516,65 @@ function SectionNode({
   const current = active !== null && active.number === null
   const Icon = section.icon
   return (
-    <SidebarMenuItem data-slot="sidebar-section" data-section={section.key}>
-      <div className="group/section relative flex items-center">
-        <SidebarMenuButton
-          asChild
-          size="sm"
-          isActive={current}
-          className={cn('min-w-0 flex-1 pr-7', active && !current && 'font-medium')}
-        >
-          <Link href={href} prefetch={false} aria-current={current ? 'page' : undefined}>
-            <Icon className="size-3.5 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{section.name}</span>
-          </Link>
-        </SidebarMenuButton>
-        {section.expandable && (
-          <button
-            type="button"
-            aria-label={`${open ? 'Collapse' : 'Expand'} ${section.name}`}
-            aria-expanded={open}
-            onClick={() => onToggle(!open)}
-            className={cn(
-              'absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-              !open && 'opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100',
-            )}
+    <Collapsible open={open} onOpenChange={onToggle} asChild>
+      <SidebarMenuItem data-slot="sidebar-section" data-section={section.key}>
+        <div className="group/section relative flex items-center">
+          <SidebarMenuButton
+            asChild
+            size="sm"
+            isActive={current}
+            className={cn('min-w-0 flex-1 pr-7', active && !current && 'font-medium')}
           >
-            <ChevronRight
-              aria-hidden
-              className={cn('size-3.5 transition-transform', open && 'rotate-90')}
-            />
-          </button>
-        )}
-      </div>
-      {open && (
-        <div className="mt-px mb-1 ml-[0.9rem] flex flex-col gap-px border-l border-sidebar-border pl-2">
-          {section.key === 'experiments' && (
-            <ExperimentItems
-              project={project}
-              activeNumber={active?.number ?? null}
-              enabled={readItems}
-            />
-          )}
-          {section.key === 'reports' && (
-            <ReportItems
-              project={project}
-              activeNumber={active?.number ?? null}
-              enabled={readItems}
-            />
-          )}
-          {section.key === 'wiki' && (
-            <WikiItems
-              project={project}
-              activeNumber={active?.number ?? null}
-              enabled={readItems}
-            />
+            <Link href={href} prefetch={false} aria-current={current ? 'page' : undefined}>
+              <Icon className="size-3.5 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{section.name}</span>
+            </Link>
+          </SidebarMenuButton>
+          {section.expandable && (
+            <button
+              type="button"
+              aria-label={`${open ? 'Collapse' : 'Expand'} ${section.name}`}
+              aria-expanded={open}
+              onClick={() => onToggle(!open)}
+              className={cn(
+                'absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                !open && 'opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100',
+              )}
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn('size-3.5 transition-transform', open && 'rotate-90')}
+              />
+            </button>
           )}
         </div>
-      )}
-    </SidebarMenuItem>
+        <CollapsibleContent className={TREE_MOTION}>
+          <div className="mt-px mb-1 ml-[0.9rem] flex flex-col gap-px border-l border-sidebar-border pl-2">
+            {section.key === 'experiments' && (
+              <ExperimentItems
+                project={project}
+                activeNumber={active?.number ?? null}
+                enabled={readItems}
+              />
+            )}
+            {section.key === 'reports' && (
+              <ReportItems
+                project={project}
+                activeNumber={active?.number ?? null}
+                enabled={readItems}
+              />
+            )}
+            {section.key === 'wiki' && (
+              <WikiItems
+                project={project}
+                activeNumber={active?.number ?? null}
+                enabled={readItems}
+              />
+            )}
+          </div>
+        </CollapsibleContent>
+      </SidebarMenuItem>
+    </Collapsible>
   )
 }
 
