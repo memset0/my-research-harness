@@ -65,7 +65,7 @@ export interface PoolProject {
   host?: string
   /** The Project's own checkout on central's filesystem, when it has one. */
   localCheckout?: string
-  gpuClusters?: Readonly<Record<string, { root: string }>>
+  gpuClusters?: Readonly<Record<string, { root: string; syncSubmodules?: false }>>
 }
 
 /** Git sync steps may run this long on a node. */
@@ -332,14 +332,16 @@ export class TicketBroker {
   /** The Project and cluster checkout a granted ticket syncs, or the reason there is none. */
   private async checkout(
     ticket: Ticket,
-  ): Promise<{ project: PoolProject; node: NodeDefinition; root: string } | string> {
+  ): Promise<
+    { project: PoolProject; node: NodeDefinition; root: string; syncSubmodules: boolean } | string
+  > {
     const project = await this.project(ticket.project)
     if (!project?.gpuClusters) return `project ${ticket.project} declares no gpu_clusters`
     const node = await this.node(ticket)
-    const root = node.cluster ? project.gpuClusters[node.cluster]?.root : undefined
-    if (!root)
+    const checkout = node.cluster ? project.gpuClusters[node.cluster] : undefined
+    if (!checkout)
       return `project ${ticket.project} has no checkout on cluster ${node.cluster ?? '(none)'}`
-    return { project, node, root }
+    return { project, node, root: checkout.root, syncSubmodules: checkout.syncSubmodules !== false }
   }
 
   private async pullTicket(id: string, start: boolean): Promise<void> {
@@ -359,7 +361,15 @@ export class TicketBroker {
     const result = parsePull(
       await this.deps.herdr.exec(
         target.node.id,
-        ['bash', '-c', PULL_SCRIPT, 'memon-sync', target.root, origin],
+        [
+          'bash',
+          '-c',
+          PULL_SCRIPT,
+          'memon-sync',
+          target.root,
+          origin,
+          target.syncSubmodules ? '1' : '0',
+        ],
         SYNC_TIMEOUT_S,
       ),
     )

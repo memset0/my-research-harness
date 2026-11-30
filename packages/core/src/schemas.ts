@@ -333,6 +333,8 @@ export const ProjectConfigRawSchema = z
               .string()
               .min(2)
               .refine((value) => value.startsWith('/'), 'root must be an absolute path'),
+            /** Ticket sync also updates the checkout's Git submodules (default true). */
+            sync_submodules: z.boolean().optional(),
             /**
              * The File Agent serving this checkout read-only, so central can
              * read untracked Run files where the Run executed.

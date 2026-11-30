@@ -11,9 +11,12 @@ const PULL_MARK = '__MEMON_SYNC__'
 const PUSH_MARK = '__MEMON_PUSH__'
 const UNRECORDED_MARK = '__MEMON_UNRECORDED__'
 
-/** argv: root, origin ('' when unknown). */
+/**
+ * argv: root, origin ('' when unknown), submodules ('1' to also bring every
+ * submodule to the recorded commit, never forcing over local changes).
+ */
 export const PULL_SCRIPT = `
-root=$1 origin=$2
+root=$1 origin=$2 submodules=$3
 export GIT_TERMINAL_PROMPT=0
 if [ ! -e "$root/.git" ]; then
   if [ -e "$root" ] && [ -n "$(ls -A "$root" 2>/dev/null)" ]; then
@@ -26,6 +29,11 @@ if [ ! -e "$root/.git" ]; then
   rc=$?
 else
   git -C "$root" pull --no-rebase 2>&1
+  rc=$?
+fi
+if [ "$rc" = 0 ] && [ "$submodules" = 1 ] && [ -f "$root/.gitmodules" ]; then
+  git -C "$root" submodule sync --recursive 2>&1 &&
+    git -C "$root" submodule update --init --recursive 2>&1
   rc=$?
 fi
 echo "${PULL_MARK} $rc $(git -C "$root" rev-parse HEAD 2>/dev/null)"

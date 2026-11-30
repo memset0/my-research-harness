@@ -35,12 +35,13 @@ describe('project GPU clusters', () => {
   it('loads each declared cluster checkout', async () => {
     await fs.writeFile(
       join(dir, 'config.yml'),
-      'projects:\n  - name: alpha\n    root: ./alpha\n    gpu_clusters:\n      cluster-a: { root: /work/alpha }\n      cluster.b: { root: /scratch/alpha }\n',
+      'projects:\n  - name: alpha\n    root: ./alpha\n    gpu_clusters:\n      cluster-a: { root: /work/alpha }\n      cluster.b: { root: /scratch/alpha, sync_submodules: false }\n      cluster-c: { root: /data/alpha, sync_submodules: true }\n',
     )
     const cfg = await loadConfig({ cwd: dir })
     expect(cfg!.projects[0]!.gpuClusters).toEqual({
       'cluster-a': { root: '/work/alpha' },
-      'cluster.b': { root: '/scratch/alpha' },
+      'cluster.b': { root: '/scratch/alpha', syncSubmodules: false },
+      'cluster-c': { root: '/data/alpha' },
     })
   })
 
@@ -51,6 +52,7 @@ describe('project GPU clusters', () => {
       '{}',
       '{ "bad name": { root: /work/alpha } }',
       '{ cluster-a: { root: /work/alpha, user: x } }',
+      '{ cluster-a: { root: /work/alpha, sync_submodules: "no" } }',
     ]) {
       await fs.writeFile(
         configPath,

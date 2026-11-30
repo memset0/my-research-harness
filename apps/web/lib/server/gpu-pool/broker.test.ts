@@ -171,7 +171,7 @@ describe('TicketBroker', () => {
     expect(granted).toMatchObject({ syncState: 'READY', syncCommit: 'a'.repeat(40) })
     expect(granted.runStartedAt).not.toBeNull()
     const pull = herdr.calls.find((c) => c[2] === PULL_SCRIPT) as string[]
-    expect(pull.slice(3)).toEqual(['memon-sync', '/work/project-a', ''])
+    expect(pull.slice(3)).toEqual(['memon-sync', '/work/project-a', '', '1'])
     expect(granted.expiresAtMs).toBe(now.getTime() + 3600_000)
     const launched = herdr.calls.find((c) => c.includes('srun')) as string[]
     expect(launched.slice(0, 3)).toEqual([
@@ -398,6 +398,25 @@ describe('checkout sync', () => {
     expect(herdr.calls.filter((c) => c.at(-1) === 'bash train.sh')).toHaveLength(1)
   })
 
+  it('passes a checkout that turns submodule sync off to the pull', async () => {
+    broker = new TicketBroker({
+      store,
+      herdr,
+      nodes: async () => NODES,
+      projects: async () => [
+        {
+          name: 'project-a',
+          gpuClusters: { 'cluster-a': { root: '/work/project-a', syncSubmodules: false } },
+        },
+      ],
+      now: () => now,
+      log: () => {},
+    })
+    await grant()
+    const pull = herdr.calls.find((c) => c[2] === PULL_SCRIPT) as string[]
+    expect(pull.slice(3)).toEqual(['memon-sync', '/work/project-a', '', '0'])
+  })
+
   it('pushes the ticket Runs on release, reports unrecorded Runs and fast-forwards central', async () => {
     const git: string[][] = []
     broker = new TicketBroker({
@@ -423,9 +442,10 @@ describe('checkout sync', () => {
       log: () => {},
     })
     const id = await grant()
-    expect((herdr.calls.find((c) => c[2] === PULL_SCRIPT) as string[]).at(-1)).toBe(
+    expect((herdr.calls.find((c) => c[2] === PULL_SCRIPT) as string[]).slice(-2)).toEqual([
       'git@example:org/a.git',
-    )
+      '1',
+    ])
     herdr.push = {
       stdout: `__MEMON_UNRECORDED__ logs/E0001/V0001/run-x\n[main abc] chore(runs)\n__MEMON_PUSH__ PUSHED ${'c'.repeat(40)}\n`,
     }

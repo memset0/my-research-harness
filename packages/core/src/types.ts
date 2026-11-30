@@ -782,6 +782,8 @@ export interface FileAgentConfig {
 export interface GpuClusterCheckout {
   /** Absolute checkout path on the cluster. */
   root: string
+  /** `false` when ticket sync must leave the checkout's submodules alone; absent means sync them. */
+  syncSubmodules?: false
   /** Read-only File Agent serving that checkout; central-only, never in DTOs. */
   fileAgent?: { connection: string; project: string; sourceIdentity: string }
 }

@@ -15,6 +15,10 @@ const ENV = {
   GIT_COMMITTER_NAME: 'test',
   GIT_COMMITTER_EMAIL: 'test@example.invalid',
   GIT_CONFIG_NOSYSTEM: '1',
+  // Submodules here are local paths, which Git refuses to clone by default.
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'protocol.file.allow',
+  GIT_CONFIG_VALUE_0: 'always',
 }
 
 let dir: string
@@ -50,6 +54,70 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
+})
+
+/** Give the seed a submodule `lib` from its own bare remote; returns a pusher for new `lib` commits. */
+async function addSubmodule(): Promise<(content: string) => string> {
+  git(dir, 'init', '-q', '--bare', '-b', 'main', 'lib.git')
+  git(dir, 'clone', '-q', 'lib.git', 'lib-seed')
+  const libSeed = join(dir, 'lib-seed')
+  const seed = join(dir, 'seed')
+  const commitLib = (content: string) => {
+    execFileSync('bash', ['-c', `printf '%s\\n' "$1" > lib.py`, 'x', content], { cwd: libSeed })
+    git(libSeed, 'add', 'lib.py')
+    git(libSeed, 'commit', '-q', '-m', content)
+    git(libSeed, 'push', '-q', 'origin', 'HEAD:main')
+    return git(libSeed, 'rev-parse', 'HEAD')
+  }
+  commitLib('lib v1')
+  git(seed, 'submodule', '-q', 'add', join(dir, 'lib.git'), 'lib')
+  git(seed, 'commit', '-q', '-m', 'add lib')
+  git(seed, 'push', '-q', 'origin', 'HEAD:main')
+  return (content: string) => {
+    const sha = commitLib(content)
+    git(join(seed, 'lib'), 'pull', '-q', 'origin', 'main')
+    git(seed, 'commit', '-q', '-am', `lib ${content}`)
+    git(seed, 'push', '-q', 'origin', 'HEAD:main')
+    return sha
+  }
+}
+
+describe('submodule sync against real Git', () => {
+  it('initializes submodules on clone and moves them to the recorded commit on pull', async () => {
+    const bump = await addSubmodule()
+    const root = join(dir, 'cluster', 'project-a')
+    expect(parsePull(run(PULL_SCRIPT, root, join(dir, 'remote.git'), '1')).ok).toBe(true)
+    expect(await readFile(join(root, 'lib', 'lib.py'), 'utf8')).toBe('lib v1\n')
+
+    const sha = bump('lib v2')
+    const pulled = parsePull(run(PULL_SCRIPT, root, '', '1'))
+    expect(pulled.ok).toBe(true)
+    expect(git(join(root, 'lib'), 'rev-parse', 'HEAD')).toBe(sha)
+    // The moved submodule is no Run directory, so the release push ignores it.
+    expect(parsePush(run(PUSH_SCRIPT, root, TICKET)).state).toBe('NOTHING_TO_PUSH')
+  })
+
+  it('fails without forcing when a local submodule edit conflicts, and keeps the edit', async () => {
+    const bump = await addSubmodule()
+    const root = join(dir, 'cluster', 'project-a')
+    run(PULL_SCRIPT, root, join(dir, 'remote.git'), '1')
+    await writeFile(join(root, 'lib', 'lib.py'), 'local edit\n')
+    bump('lib v2')
+    const failed = parsePull(run(PULL_SCRIPT, root, '', '1'))
+    expect(failed.ok).toBe(false)
+    expect(failed.output).toMatch(/lib\.py/)
+    expect(await readFile(join(root, 'lib', 'lib.py'), 'utf8')).toBe('local edit\n')
+  })
+
+  it('leaves submodules alone when submodule sync is off', async () => {
+    const bump = await addSubmodule()
+    const root = join(dir, 'cluster', 'project-a')
+    expect(parsePull(run(PULL_SCRIPT, root, join(dir, 'remote.git'), '0')).ok).toBe(true)
+    expect(git(root, 'submodule', 'status')).toMatch(/^-/)
+    bump('lib v2')
+    expect(parsePull(run(PULL_SCRIPT, root, '', '0')).ok).toBe(true)
+    expect(git(root, 'submodule', 'status')).toMatch(/^-/)
+  })
 })
 
 describe('sync scripts against real Git', () => {

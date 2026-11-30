@@ -39,6 +39,31 @@ Fix the checkout with `memon ticket exec <id> -- …` (for example, inspect it w
 `git status`, then stash or discard the edit), then run `memon ticket sync <id>`.
 That pulls again and starts the held command once. Add `--no-start` to only pull.
 
+### Submodules and pinned code
+
+If the repository has a `.gitmodules` file, every pull also moves each submodule,
+recursively, to the commit the repository records, and initializes missing ones.
+Commit and push the new submodule pointer in the outer repository. Do not update
+the submodule on the cluster. A local submodule edit that the update would
+overwrite, or a submodule the cluster cannot fetch, fails the sync like a failed
+pull. A first submodule clone that runs out of time also fails; run
+`memon ticket sync <id>` again to continue it. The operator can turn submodule
+sync off for one checkout in central's configuration.
+
+Every grant moves the shared checkout and its submodules to the latest pushed
+commit, including grants of other tickets for the same Project. If a long Run
+must not see those updates, run its code from a detached worktree:
+
+```bash
+memon ticket exec <id> -- git -C <checkout> worktree add --detach <path> <commit>
+memon ticket exec <id> -- git -C <path> submodule update --init --recursive
+```
+
+Keep the Run itself in the checkout. Run `memon run create` and `memon run update`
+from the checkout, and write the Run's outputs into its directory there. Only that
+directory is pushed when the ticket ends and shown on the website. When the Run
+is done, remove the worktree with `git -C <checkout> worktree remove <path>`.
+
 ## Use the GPUs
 
 ```bash

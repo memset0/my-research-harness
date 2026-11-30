@@ -66,6 +66,22 @@ projects:
 #         # port: 22
 #         # identity_file: ./secrets/example_ed25519
 #         # known_hosts_file: ./secrets/known_hosts
+#       # GPU tickets: the clusters this Project may run on, each with the
+#       # absolute path of its Git checkout there. On every grant central pulls
+#       # (or clones) that checkout and, when it has a .gitmodules file, also
+#       # brings every submodule to the recorded commit (`git submodule update
+#       # --init --recursive`, never forced). Set `sync_submodules: false` to
+#       # pull the outer repository only. To pin code for one long Run, use a
+#       # detached `git worktree` on the cluster (see the memon-research GPU
+#       # tickets guide) instead of turning sync off.
+#       gpu_clusters:
+#         cluster-a:
+#           root: /example/cluster/project-a
+#           # sync_submodules: false
+#           # file_agent:        # read-only File Agent serving this checkout
+#           #   connection: cluster-a-agent
+#           #   project: project-a
+#           #   source_identity: project-a-1
 #
 # ── explicit file transport and cache policies ────────────────────────
 # New declarations use `access`, independently of command execution. Optional
