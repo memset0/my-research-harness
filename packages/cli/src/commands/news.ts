@@ -51,7 +51,7 @@ export function formatAnnouncement(item: Announcement): string {
   const edited = item.updated_at ? ` (edited ${item.updated_at})` : ''
   const body = item.body.trim()
   return `#${item.id} ${item.created_at} [${item.kind}] ${item.title} — ${item.author}${edited}\n${
-    body ? `${body.replace(/^/gm, '  ')}\n` : ''
+    body ? `${body.replace(/^(?=.)/gm, '  ')}\n` : ''
   }`
 }
 
@@ -158,8 +158,13 @@ export function registerNewsCommands(program: Command): void {
     async (...input: unknown[]) => {
       const command = input[input.length - 1] as Command
       const args = input.slice(0, -2).filter((value) => typeof value === 'string') as string[]
-      // `--json` is accepted before or after the subcommand name.
-      const opts = command.optsWithGlobals() as Record<string, unknown>
+      // `--json` is accepted before or after the subcommand name. The root
+      // `--format` defaults to json for every command, so only an explicit
+      // `--format json` selects JSON here; plain `memon news` prints text.
+      let root = command
+      while (root.parent) root = root.parent
+      const { format: _format, ...opts } = command.optsWithGlobals() as Record<string, unknown>
+      if (root.getOptionValueSource('format') === 'cli') opts.format = root.opts().format
       process.exitCode = await runNews(action, args, opts)
     }
   const news = program

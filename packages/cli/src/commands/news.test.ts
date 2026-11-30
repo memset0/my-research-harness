@@ -137,6 +137,12 @@ describe('memon news', () => {
     expect(bad.error?.code).toBe('BAD_REQUEST')
   })
 
+  it('indents body lines but leaves blank lines empty', () => {
+    expect(formatAnnouncement({ ...item(5, 'T'), body: 'a\n\nb' })).toBe(
+      '#5 2026-11-29T21:05:00-08:00 [maintenance] T — owner\n  a\n\n  b\n',
+    )
+  })
+
   it('formats one announcement', () => {
     expect(formatAnnouncement({ ...item(4, 'Title'), body: '' })).toBe(
       '#4 2026-11-29T21:05:00-08:00 [maintenance] Title — owner\n',
