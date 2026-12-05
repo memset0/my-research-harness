@@ -312,7 +312,12 @@ export class TicketStore {
     return this.require(id)
   }
 
-  async finish(id: string, status: 'RELEASED' | 'EXPIRED' | 'FAILED', now: Date, reason?: string) {
+  async finish(
+    id: string,
+    status: 'RELEASED' | 'EXPIRED' | 'FAILED' | 'LOST',
+    now: Date,
+    reason?: string,
+  ) {
     const seq = await this.seq(id)
     await this.run(`UPDATE tickets SET status = ?, ended_at = ?, reason = ? WHERE seq = ?`, [
       status,

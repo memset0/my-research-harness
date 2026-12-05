@@ -1,6 +1,7 @@
 import 'server-only'
 
-export type TicketStatus = 'QUEUED' | 'GRANTED' | 'RELEASED' | 'EXPIRED' | 'FAILED'
+/** LOST: the ticket's node left the registry or its hold ended while the ticket was granted. */
+export type TicketStatus = 'QUEUED' | 'GRANTED' | 'RELEASED' | 'EXPIRED' | 'FAILED' | 'LOST'
 
 /** The checkout pull on grant. Null until the ticket is granted. */
 export type SyncState = 'PULLING' | 'READY' | 'PULL_FAILED'

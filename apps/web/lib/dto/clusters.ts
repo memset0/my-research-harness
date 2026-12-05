@@ -45,7 +45,7 @@ export interface ClusterGroupDto {
   file_agents?: ClusterFileAgentDto[]
 }
 
-export type ClusterTicketStatus = 'QUEUED' | 'GRANTED' | 'RELEASED' | 'EXPIRED' | 'FAILED'
+export type ClusterTicketStatus = 'QUEUED' | 'GRANTED' | 'RELEASED' | 'EXPIRED' | 'FAILED' | 'LOST'
 
 export interface ClusterTicketTaskDto {
   name: string

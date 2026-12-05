@@ -9,20 +9,20 @@ import type { HcResult, Herdr, HerdrTerminal } from './herdr'
 import { TicketStore } from './store'
 import { PULL_SCRIPT, PUSH_SCRIPT } from './sync'
 
-const NODES = parseNodes({
-  schema_version: 1,
-  nodes: {
-    'node-01': {
-      cluster: 'cluster-a',
-      gpus: 4,
-      gpu_type: 'GB200',
-      allocation: 'node',
-      available_until: '2099-01-01T00:00:00Z',
-      ssh: { target: 'user@login.example' },
-      enter: ['srun', '--jobid=12345', '--overlap', '-u', '--chdir=/tmp', '-N1', '-n1'],
-    },
-  },
-})
+const NODE_01 = {
+  cluster: 'cluster-a',
+  gpus: 4,
+  gpu_type: 'GB200',
+  allocation: 'node',
+  available_until: '2099-01-01T00:00:00Z',
+  ssh: { target: 'user@login.example' },
+  enter: ['srun', '--jobid=12345', '--overlap', '-u', '--chdir=/tmp', '-N1', '-n1'],
+}
+const NODES = parseNodes({ schema_version: 1, nodes: { 'node-01': NODE_01 } })
+/** node-01 with another end of its hold. */
+const nodesUntil = (until: string) =>
+  parseNodes({ schema_version: 1, nodes: { 'node-01': { ...NODE_01, available_until: until } } })
+const NO_NODES = parseNodes({ schema_version: 1, nodes: {} })
 
 class FakeHerdr implements Herdr {
   busy = new Set<number>()
@@ -111,8 +111,10 @@ let store: TicketStore
 let herdr: FakeHerdr
 let now: Date
 let broker: TicketBroker
+let nodes: typeof NODES
 
 beforeEach(async () => {
+  nodes = NODES
   dir = await mkdtemp(join(tmpdir(), 'memon-gpu-pool-'))
   store = new TicketStore(join(dir, 'pool.sqlite3'))
   herdr = new FakeHerdr()
@@ -120,7 +122,7 @@ beforeEach(async () => {
   broker = new TicketBroker({
     store,
     herdr,
-    nodes: async () => NODES,
+    nodes: async () => nodes,
     projects: async () => [
       { name: 'project-a', gpuClusters: { 'cluster-a': { root: '/work/project-a' } } },
       { name: 'project-b' },
@@ -230,6 +232,50 @@ describe('TicketBroker', () => {
     const ticket = await broker.get(id)
     expect(ticket.status).toBe('GRANTED')
     expect(ticket.reason).toMatch(/expiry reclaim pending/)
+  })
+
+  it('ends a ticket as LOST when its node leaves the registry, without touching the node', async () => {
+    const { id } = await request({ whole_node: true })
+    await broker.tick()
+    await broker.settled()
+    herdr.connected = false
+    nodes = NO_NODES
+    herdr.calls = []
+    await broker.tick()
+    const lost = await broker.get(id)
+    expect(lost).toMatchObject({
+      status: 'LOST',
+      reason: 'node node-01 is no longer registered',
+      pushState: 'PUSH_FAILED',
+    })
+    expect(lost.pushOutput).toMatch(/were not pushed/)
+    expect(lost.endedAt).not.toBeNull()
+    expect(herdr.calls).toEqual([])
+  })
+
+  it('ends a ticket as LOST when its node hold ends early, and frees the node for the queue', async () => {
+    const first = await request({ whole_node: true })
+    await broker.tick()
+    nodes = nodesUntil('2026-11-30T23:00:00Z')
+    await broker.tick()
+    expect(await broker.get(first.id)).toMatchObject({
+      status: 'LOST',
+      reason: 'node node-01 stopped being available at 2026-11-30T23:00:00Z',
+    })
+    // The node comes back under the same name with a new hold.
+    nodes = NODES
+    const second = await request({ whole_node: true })
+    await broker.tick()
+    expect(await broker.get(second.id)).toMatchObject({ status: 'GRANTED', node: 'node-01' })
+  })
+
+  it('releases a ticket whose node is gone as LOST instead of leaving it pending', async () => {
+    const { id } = await request({ whole_node: true })
+    await broker.tick()
+    herdr.connected = false
+    nodes = NO_NODES
+    expect(await broker.release(id)).toMatchObject({ status: 'LOST' })
+    await expect(broker.release(id)).rejects.toMatchObject({ code: 'CONFLICT' })
   })
 
   it('reports unticketed GPU use without granting busy GPUs', async () => {

@@ -94,6 +94,12 @@ memon ticket release <id>
 Every command runs with `CUDA_VISIBLE_DEVICES` set to the granted GPUs. When the
 ticket ends, its tasks and every process they started are stopped.
 
+A ticket ends as `LOST` when its node stops being available while it is granted
+(for example, the cluster took the node back). Its tasks died with the node and
+its Run directories were not pushed (`push` shows `PUSH_FAILED`). Check
+`memon news`, push any recorded Run directories from the shared checkout by hand
+if needed, then request a new ticket to resume.
+
 ## Record each Run's resources
 
 A ticket may serve zero, one or several Runs, and a Run may span several tickets

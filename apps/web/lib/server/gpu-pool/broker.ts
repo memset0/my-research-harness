@@ -86,6 +86,23 @@ export interface BrokerDeps {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * Why a granted ticket's node can no longer serve it, or null while it can: the node
+ * left the registry, or its `available_until` has passed (its hold ended).
+ */
+export function nodeLostReason(
+  ticket: Ticket,
+  nodes: NodeDefinition[],
+  nowMs: number,
+): string | null {
+  if (ticket.status !== 'GRANTED' || !ticket.node) return null
+  const node = nodes.find((candidate) => candidate.id === ticket.node)
+  if (!node) return `node ${ticket.node} is no longer registered`
+  if (node.availableUntilMs <= nowMs)
+    return `node ${ticket.node} stopped being available at ${node.availableUntil}`
+  return null
+}
+
 export function parseTicketRequest(body: unknown): TicketRequest {
   const bad = (message: string) => new TicketError('BAD_REQUEST', message)
   if (!isRecord(body)) throw bad('request body must be a JSON object')
@@ -489,6 +506,12 @@ export class TicketBroker {
       if (ticket.status === 'QUEUED') return this.deps.store.finish(id, 'RELEASED', this.now())
       if (ticket.status !== 'GRANTED')
         throw new TicketError('CONFLICT', `ticket ${id} is already ${ticket.status}`)
+      const lost = nodeLostReason(ticket, await this.deps.nodes(), this.now().getTime())
+      if (lost) {
+        const done = await this.lose(ticket, lost)
+        this.kick()
+        return done
+      }
       try {
         await this.reclaim(ticket)
       } catch (err) {
@@ -546,6 +569,17 @@ export class TicketBroker {
     return parseSnapshot(result.stdout)
   }
 
+  /** Ends a ticket whose node is gone: nothing there can be reclaimed or pushed. */
+  private async lose(ticket: Ticket, reason: string): Promise<Ticket> {
+    if (ticket.syncState !== null)
+      await this.deps.store.patch(ticket.id, {
+        pushState: 'PUSH_FAILED',
+        pushOutput: `${reason}: the Run directories that record this ticket were not pushed`,
+      })
+    this.log(`${ticket.id} lost: ${reason}`)
+    return this.deps.store.finish(ticket.id, 'LOST', this.now(), reason)
+  }
+
   private async reclaim(ticket: Ticket): Promise<void> {
     const node = await this.node(ticket)
     const machines = await this.deps.herdr.machines()
@@ -590,10 +624,15 @@ export class TicketBroker {
       this.lastTick = { at: formatIsoLocal(now), error: null }
       return
     }
-    const nodes = await this.deps.nodes()
     const connected = new Set(
       (await this.deps.herdr.machines()).filter((m) => m.state === 'connected').map((m) => m.name),
     )
+
+    const nodes = await this.deps.nodes()
+    for (const ticket of await store.list(['GRANTED'])) {
+      const lost = nodeLostReason(ticket, nodes, now.getTime())
+      if (lost) await this.lose(ticket, lost)
+    }
 
     for (const ticket of await store.list(['GRANTED'])) {
       if ((ticket.expiresAtMs ?? Number.POSITIVE_INFINITY) > now.getTime()) continue

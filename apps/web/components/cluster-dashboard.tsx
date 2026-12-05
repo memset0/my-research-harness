@@ -464,6 +464,7 @@ const STATUS_VARIANT = {
   RELEASED: 'secondary',
   EXPIRED: 'secondary',
   FAILED: 'destructive',
+  LOST: 'destructive',
 } as const
 
 function shortTime(iso: string | null): string {
